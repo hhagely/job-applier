@@ -92,7 +92,14 @@
 					<div class="banner warn stale-choice" style="margin-top:12px">
 						<div>
 							<strong>{staleCount} scored {staleCount === 1 ? 'job was' : 'jobs were'}</strong> matched
-							against your previous resume. Keep those scores, or re-run them against this one?
+							against your previous resume.
+							{#if rescoreCount > 0}
+								<strong>{rescoreCount}</strong>
+								{rescoreCount === 1 ? 'job' : 'jobs'} you haven't acted on yet (new, interested, or not yet
+								scored) can be re-scored against this one. The rest keep the score they have.
+							{:else}
+								None are jobs you haven't acted on yet, so there's nothing to re-score.
+							{/if}
 						</div>
 						<div class="sc-actions">
 							<form method="POST" action="?/keepScores" use:enhance>
@@ -110,8 +117,7 @@
 						</div>
 						<div class="hint">
 							Typo or reworded bullet? Keep them — re-scoring spends an AI call per job. Rewrote a
-							section, or changed your titles or tech? Re-score. Re-scoring only covers jobs still
-							new or marked interested, plus any not scored yet; the rest keep the score they have.
+							section, or changed your titles or tech? Re-score.
 						</div>
 					</div>
 				{/if}
