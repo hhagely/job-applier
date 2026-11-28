@@ -26,8 +26,11 @@ latest installer for your OS from the
   certificate.)
 - **Linux** — `job-applier-<version>.AppImage` (`chmod +x` then run) or the
   `.deb` (`sudo apt install ./job-applier_<version>_amd64.deb`).
-- **macOS** — not built yet (avoids the paid Apple notarization); run from
-  source (**[Running from source](#running-from-source)**) if you're on a Mac.
+- **macOS** (Apple Silicon) — `job-applier-<version>-arm64.dmg`. Open it and
+  drag **job-applier** into Applications. The Mac build is signed and notarized,
+  so it opens without a Gatekeeper warning, and it updates itself in place.
+  Intel Macs aren't built; run from source
+  (**[Running from source](#running-from-source)**) on one.
 
 On first launch the app walks you through a short **onboarding** flow: pick an
 AI CLI, upload your resume, and pull the first batch of jobs. See
@@ -257,8 +260,8 @@ and the app runs fully, minus the AI features, with no provider installed.
 
 ## Running from source
 
-Only needed if you're on macOS (no packaged build yet) or working on the app
-itself. The **[Getting started](#getting-started)** walkthrough above applies
+Only needed if you're working on the app itself (or on an Intel Mac, which
+has no packaged build). The **[Getting started](#getting-started)** walkthrough above applies
 either way — same UI, same flow.
 
 ```sh
@@ -274,9 +277,8 @@ make app-dev        # browser: boots the backend + UI on free ports and opens a 
 ```
 
 and follow the onboarding wizard. The desktop app is the primary way to use
-job-applier. The browser is supported too while there's no packaged macOS
-build, so Mac users can pick whichever they prefer; once a Mac build ships, the
-browser becomes a dev-only tool.
+job-applier; the browser is a dev/test surface (hot reload, automated UI
+checks), not a supported way to run it.
 
 For working on the app itself:
 

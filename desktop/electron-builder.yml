@@ -1,6 +1,8 @@
 # electron-builder config for the job-applier desktop shell (Phase 6 + 7).
-# Unsigned by design (locked decision) — Windows shows a one-time SmartScreen
-# "unknown publisher" the README documents.
+# Windows and Linux are unsigned by design: Windows shows a one-time SmartScreen
+# "unknown publisher" the README documents. macOS is signed with a Developer ID
+# and notarized (see the mac: block and scripts/dist.mjs), since an unsigned Mac
+# app can't auto-update and Gatekeeper blocks it.
 appId: dev.hhagely.job-applier
 productName: job-applier
 directories:
