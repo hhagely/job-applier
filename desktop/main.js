@@ -22,6 +22,10 @@ let backendProc = null;
 let webServer = null;
 let pdfServer = null;
 let mainWindow = null;
+// The URL the main window loads, set once boot() has the backend and web server
+// up. Null until then, which is how the macOS Dock `activate` handler knows a
+// window can't be made yet.
+let appUrl = null;
 // Last auto-update event pushed to the renderer, cached so a window that loads
 // (or reloads) after an event still gets the current state via `updater:state`.
 let lastUpdaterEvent = { type: 'idle' };
@@ -473,24 +477,40 @@ async function boot() {
 	// `npm start`, not in a packaged app, so it can't be relied on there.
 	process.env.JOB_APPLIER_APP_VERSION = app.getVersion();
 
+	appUrl = loadUrl;
+	await createWindow();
+
+	// Kick off the update check once the window is up so its events have somewhere
+	// to land. Packaged-only (see initAutoUpdater); a no-op in dev.
+	initAutoUpdater();
+}
+
+// Window chrome per platform. Elsewhere the window is frameless and the SvelteKit
+// titlebar draws the brand, command search, theme toggle, and window controls
+// (Phase 8), routing min/max/close back over IPC (see registerWindowIpc +
+// preload.js). macOS keeps its native traffic lights instead: the title bar is
+// hidden so the SvelteKit titlebar still fills the top, the lights are centered
+// in its 42px height, and the titlebar hides its own buttons on darwin and pads
+// its left edge to clear them.
+function windowChrome() {
+	if (process.platform === 'darwin') {
+		return { titleBarStyle: 'hidden', trafficLightPosition: { x: 16, y: 15 } };
+	}
+	return { frame: false };
+}
+
+async function createWindow() {
 	mainWindow = new BrowserWindow({
 		width: 1280,
 		height: 860,
 		minWidth: 940,
 		minHeight: 600,
-		// Frameless: the redesigned SvelteKit titlebar draws the brand, command
-		// search, theme toggle, and window controls (Phase 8). The renderer routes
-		// min/max/close back over IPC (see registerWindowIpc + preload.js).
-		frame: false,
+		...windowChrome(),
 		backgroundColor: '#16181d',
 		webPreferences: { preload: path.join(__dirname, 'preload.js') }
 	});
 	registerExternalLinks(mainWindow.webContents);
-	await loadWithRetry(mainWindow, loadUrl);
-
-	// Kick off the update check once the window is up so its events have somewhere
-	// to land. Packaged-only (see initAutoUpdater); a no-op in dev.
-	initAutoUpdater();
+	await loadWithRetry(mainWindow, appUrl);
 }
 
 // Window controls invoked from the custom titlebar. Toggle maximize so the
@@ -559,6 +579,21 @@ app.whenReady()
 		app.quit();
 	});
 app.on('before-quit', shutdown);
+// macOS: clicking the Dock icon fires `activate`. Bring the window forward, or
+// make one if none is open. Do nothing while boot is still starting the backend
+// (boot creates the window itself) or while the app is quitting.
+app.on('activate', () => {
+	if (app.isQuitting || !appUrl) return;
+	if (mainWindow && !mainWindow.isDestroyed()) {
+		if (mainWindow.isMinimized()) mainWindow.restore();
+		mainWindow.show();
+		mainWindow.focus();
+		return;
+	}
+	createWindow().catch((err) => {
+		dialog.showErrorBox('job-applier', `Could not open the window:\n${err?.stack || err}`);
+	});
+});
 // Note for anyone reproducing the print path in a standalone script: printToPDF
 // spawns a short-lived BrowserWindow, and on the default (no handler) behavior
 // Electron quits once the last window closes. In the app that never bites because

@@ -10,15 +10,19 @@
 
 	let mod = $state('Ctrl');
 	let electron = $state(false);
+	// macOS keeps its native traffic lights (titleBarStyle 'hiddenInset' in
+	// desktop/main.js), so the custom window buttons are drawn everywhere else.
+	let mac = $state(false);
 	onMount(() => {
 		mod = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
 		electron = isElectron();
+		mac = electron && desktop()?.platform === 'darwin';
 	});
 
 	const controls = () => desktop()?.windowControls;
 </script>
 
-<header class="titlebar">
+<header class="titlebar" class:mac>
 	<a href="/dashboard" class="brand">
 		<span class="logo"><Icon name="logo" size={12} stroke={2.4} /></span>
 		<b>job-applier</b><span>· desktop</span>
@@ -44,7 +48,7 @@
 			<Icon name="help" size={16} stroke={2} />
 		</button>
 
-		{#if electron}
+		{#if electron && !mac}
 			<div style="width:8px"></div>
 			<button class="win-ctl" title="Minimize" aria-label="Minimize" onclick={() => controls()?.minimize()}>
 				<svg viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.2"><line x1="2" y1="6" x2="10" y2="6" /></svg>
