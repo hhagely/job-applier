@@ -11,7 +11,7 @@
 	"main": "main.js",
 	"scripts": {
 		"start": "electron .",
-		"dist": "electron-builder",
+		"dist": "node scripts/dist.mjs",
 		"dev": "concurrently -k -n api,web,app -c blue,green,magenta \"npm:dev:api\" \"npm:dev:web\" \"npm:dev:app\"",
 		"dev:api": "node dev-backend.mjs",
 		"dev:web": "cd ../web && cross-env JOB_APPLIER_API_BASE=http://127.0.0.1:8000 npm run dev -- --host 127.0.0.1",

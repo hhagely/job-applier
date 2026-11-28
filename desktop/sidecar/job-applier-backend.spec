@@ -9,6 +9,8 @@
 # Build:  uv run pyinstaller desktop/sidecar/job-applier-backend.spec
 # Output: dist/job-applier-backend/  (onedir)
 
+import sys
+
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 hiddenimports = (
@@ -50,7 +52,10 @@ exe = EXE(
     # windowless GUI process. A console=True exe would make Windows allocate a
     # stray empty command-prompt window alongside the app for the child's stdout.
     # It talks over HTTP and never needs a TTY, so build it headless.
-    console=False,
+    # macOS is the exception: console=False there means a windowed .app (argv
+    # emulation, Apple-event handling), which a plain child process isn't. Linux
+    # ignores the flag.
+    console=sys.platform == "darwin",
     disable_windowed_traceback=False,
 )
 

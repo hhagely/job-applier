@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Electron's V8 JIT needs this under the hardened runtime. It is the only
+	     exception the app needs: the PyInstaller sidecar runs under the hardened
+	     runtime without disable-library-validation or
+	     allow-unsigned-executable-memory, because electron-builder signs every
+	     Mach-O file in Resources/backend with the same Team ID (library validation
+	     passes) and uv's Python links ssl/sqlite statically. Checked by serving
+	     the API, spawning the AI CLIs, and making an HTTPS request from a signed
+	     build. Add an exception here only after a signed build shows it's needed. -->
+	<key>com.apple.security.cs.allow-jit</key>
+	<true/>
+</dict>
+</plist>

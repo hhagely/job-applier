@@ -30,7 +30,7 @@ electron-dev: ## Hot-reload dev shell: backend (--reload) + Vite HMR renderer + 
 sidecar: ## Freeze the Python backend into a standalone binary (dist/job-applier-backend/)
 	uv run pyinstaller --noconfirm --clean desktop/sidecar/job-applier-backend.spec
 
-dist: stamp-version build-web sidecar ## Build the unsigned installable desktop app (desktop/dist/)
+dist: stamp-version build-web sidecar ## Build the installable desktop app (desktop/dist/); macOS signs + notarizes when a Developer ID is available
 	cd desktop && npm run dist
 	$(MAKE) check-no-personal-data
 
