@@ -10,7 +10,7 @@
 
 	let mod = $state('Ctrl');
 	let electron = $state(false);
-	// macOS keeps its native traffic lights (titleBarStyle 'hiddenInset' in
+	// macOS keeps its native traffic lights (titleBarStyle 'hidden' in
 	// desktop/main.js), so the custom window buttons are drawn everywhere else.
 	let mac = $state(false);
 	onMount(() => {
