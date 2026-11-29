@@ -254,6 +254,10 @@ kbd {
 	-webkit-app-region: drag;
 	user-select: none;
 }
+/* macOS: leave room for the native traffic lights at the top-left. */
+.titlebar.mac {
+	padding-left: 84px;
+}
 .titlebar .brand {
 	display: flex;
 	align-items: center;
