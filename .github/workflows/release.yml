@@ -110,7 +110,12 @@ jobs:
           exit $missing
 
       # CSC_LINK / CSC_KEY_PASSWORD: the Developer ID Application .p12 (base64) and
-      # its password; electron-builder imports it into a temporary keychain.
+      # its password. The workflow imports it into its own temporary keychain rather
+      # than handing CSC_LINK to electron-builder: 25.1.8's importCerts passes the
+      # .p12 password to `security set-key-partition-list -k`, which wants the
+      # keychain's (random) password, so the import fails on current macOS runners.
+      # Without CSC_LINK, electron-builder signs from CSC_KEYCHAIN, and that keychain
+      # holds only the Developer ID identity.
       # APPLE_API_KEY must be a PATH to the App Store Connect .p8, so the secret's
       # contents are written to the runner's temp dir (deleted with the runner).
       # forceCodeSigning turns "no identity found" into a failure instead of an
@@ -119,18 +124,37 @@ jobs:
         if: runner.os == 'macOS'
         working-directory: desktop
         env:
-          CSC_LINK: ${{ secrets.CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          P12_BASE64: ${{ secrets.CSC_LINK }}
+          P12_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
           APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
         run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          keychain_password="$(openssl rand -base64 32)"
+          echo "::add-mask::$keychain_password"
+          p12_path="$RUNNER_TEMP/developer-id.p12"
+          printf '%s' "$P12_BASE64" | base64 --decode > "$p12_path"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$p12_path" -k "$keychain" -P "$P12_PASSWORD" \
+            -T /usr/bin/codesign -T /usr/bin/productbuild
+          security set-key-partition-list -S apple-tool:,apple: -s \
+            -k "$keychain_password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" \
+            $(security list-keychains -d user | tr -d '"')
+          rm -f "$p12_path"
+          security find-identity -v -p codesigning "$keychain"
+          export CSC_KEYCHAIN="$keychain"
+
           key_path="$RUNNER_TEMP/AuthKey_${APPLE_API_KEY_ID}.p8"
           printf '%s' "$APPLE_API_KEY_P8" > "$key_path"
           export APPLE_API_KEY="$key_path"
           npm ci
           npx electron-builder --publish never -c.mac.forceCodeSigning=true
           rm -f "$key_path"
+          security delete-keychain "$keychain"
 
       # Defense in depth: refuse to upload a Mac app that isn't signed, accepted by
       # Gatekeeper, and stapled.
