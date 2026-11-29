@@ -43,6 +43,34 @@ win:
     - nsis
   icon: build/icon.ico
 
+mac:
+  # The zip is what electron-updater downloads on macOS (it can't apply a dmg);
+  # the dmg is what people install from.
+  target:
+    - target: dmg
+      arch: arm64
+    - target: zip
+      arch: arm64
+  category: public.app-category.productivity
+  # A 1024px PNG; electron-builder converts it to .icns.
+  icon: build/icon.png
+  # Notarization requires the hardened runtime. The same entitlements go on the
+  # main app and on every nested binary, which includes each Mach-O file in the
+  # PyInstaller sidecar under Resources/backend (osx-sign walks the whole bundle).
+  hardenedRuntime: true
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  # Credentials come only from the environment: APPLE_API_KEY (path to the .p8) +
+  # APPLE_API_KEY_ID + APPLE_API_ISSUER, or APPLE_ID + APPLE_APP_SPECIFIC_PASSWORD
+  # + APPLE_TEAM_ID. With none set, electron-builder logs "skipped macOS
+  # notarization" and the build still succeeds. Whether to sign at all is decided
+  # by scripts/dist.mjs.
+  notarize: true
+
+dmg:
+  # Space-free for the same reason as nsis.artifactName below.
+  artifactName: ${productName}-${version}-${arch}.${ext}
+
 linux:
   target:
     - AppImage
