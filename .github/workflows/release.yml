@@ -26,7 +26,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        # macos-latest is Apple Silicon, so the Mac build is arm64 only (as
+        # configured in electron-builder.yml).
+        os: [windows-latest, ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@v7
 
@@ -75,11 +77,94 @@ jobs:
         run: uv run pyinstaller --noconfirm --clean desktop/sidecar/job-applier-backend.spec
 
       # Build the installer WITHOUT uploading; the guard runs before anything ships.
+      # Windows and Linux are unsigned by design, so no signing secrets reach them:
+      # a CSC_LINK in this step's env would make electron-builder try to sign the
+      # Windows installer.
       - name: Build installer
+        if: runner.os != 'macOS'
         working-directory: desktop
         run: |
           npm ci
           npx electron-builder --publish never
+
+      # macOS ships signed + notarized; an unsigned Mac build can't auto-update and
+      # Gatekeeper blocks it. Fail early, before the long build, if a secret is
+      # missing, rather than letting electron-builder skip notarization with a
+      # warning and ship a build Gatekeeper rejects.
+      - name: Check macOS signing secrets
+        if: runner.os == 'macOS'
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          missing=0
+          for name in CSC_LINK CSC_KEY_PASSWORD APPLE_API_KEY_P8 APPLE_API_KEY_ID APPLE_API_ISSUER; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing repo secret $name (needed to sign + notarize the Mac build)"
+              missing=1
+            fi
+          done
+          exit $missing
+
+      # CSC_LINK / CSC_KEY_PASSWORD: the Developer ID Application .p12 (base64) and
+      # its password. The workflow imports it into its own temporary keychain rather
+      # than handing CSC_LINK to electron-builder: 25.1.8's importCerts passes the
+      # .p12 password to `security set-key-partition-list -k`, which wants the
+      # keychain's (random) password, so the import fails on current macOS runners.
+      # Without CSC_LINK, electron-builder signs from CSC_KEYCHAIN, and that keychain
+      # holds only the Developer ID identity.
+      # APPLE_API_KEY must be a PATH to the App Store Connect .p8, so the secret's
+      # contents are written to the runner's temp dir (deleted with the runner).
+      # forceCodeSigning turns "no identity found" into a failure instead of an
+      # unsigned build.
+      - name: Build installer (macOS, signed + notarized)
+        if: runner.os == 'macOS'
+        working-directory: desktop
+        env:
+          P12_BASE64: ${{ secrets.CSC_LINK }}
+          P12_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          keychain_password="$(openssl rand -base64 32)"
+          echo "::add-mask::$keychain_password"
+          p12_path="$RUNNER_TEMP/developer-id.p12"
+          printf '%s' "$P12_BASE64" | base64 --decode > "$p12_path"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$p12_path" -k "$keychain" -P "$P12_PASSWORD" \
+            -T /usr/bin/codesign -T /usr/bin/productbuild
+          security set-key-partition-list -S apple-tool:,apple: -s \
+            -k "$keychain_password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" \
+            $(security list-keychains -d user | tr -d '"')
+          rm -f "$p12_path"
+          security find-identity -v -p codesigning "$keychain"
+          export CSC_KEYCHAIN="$keychain"
+
+          key_path="$RUNNER_TEMP/AuthKey_${APPLE_API_KEY_ID}.p8"
+          printf '%s' "$APPLE_API_KEY_P8" > "$key_path"
+          export APPLE_API_KEY="$key_path"
+          npm ci
+          npx electron-builder --publish never -c.mac.forceCodeSigning=true
+          rm -f "$key_path"
+          security delete-keychain "$keychain"
+
+      # Defense in depth: refuse to upload a Mac app that isn't signed, accepted by
+      # Gatekeeper, and stapled.
+      - name: Verify macOS signature + notarization
+        if: runner.os == 'macOS'
+        run: |
+          app=desktop/dist/mac-arm64/job-applier.app
+          codesign --verify --deep --strict --verbose=2 "$app"
+          spctl -a -vv "$app"
+          xcrun stapler validate "$app"
 
       # Data-isolation guard (Workstream A2): refuse to ship if the packaged tree
       # contains a DB, a resumes/ payload, or applications/<id>/ drafts. Nothing has
@@ -95,8 +180,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           tag="${GITHUB_REF_NAME}"
-          # Create the draft release once; the matrix runs two jobs, so tolerate
-          # "already exists" from whichever loses the race.
+          # Create the draft release once; the matrix runs one job per OS, so
+          # tolerate "already exists" from whichever loses the race.
           gh release view "$tag" >/dev/null 2>&1 || \
             gh release create "$tag" --draft --generate-notes --title "$tag" || true
           shopt -s nullglob
@@ -105,13 +190,15 @@ jobs:
           # never reach 0 — and a metadata-only build would then ship a feed pointing
           # at installers that aren't there, telling every client an update exists and
           # 404ing on download. That is worse than the failure this guard catches.
-          installers=(desktop/dist/*.exe desktop/dist/*.AppImage desktop/dist/*.deb)
+          # macOS ships both: the dmg is what people install, the zip is what
+          # electron-updater downloads (it can't apply a dmg).
+          installers=(desktop/dist/*.exe desktop/dist/*.AppImage desktop/dist/*.deb desktop/dist/*.dmg desktop/dist/*.zip)
           if [ ${#installers[@]} -eq 0 ]; then
             echo "No installer artifacts found to upload" >&2
             exit 1
           fi
           # Ship the installers PLUS the electron-updater feed metadata: latest.yml /
-          # latest-linux.yml (the version + sha512 manifest the auto-updater reads, and
+          # latest-linux.yml / latest-mac.yml (the version + sha512 manifest the auto-updater reads, and
           # without which the packaged app's check finds nothing) and the .blockmap
           # files (differential-download index; the updater falls back to a full
           # download without them). electron-builder writes all of these into dist/
