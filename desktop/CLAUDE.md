@@ -21,7 +21,13 @@ Two things that make this a *verify-don't-assume* upgrade, both re-checked on 43
 
 `electron-builder` 25.1.8 packages Electron 43 with no changes, so that bump is independent (it's wanted separately for its own CVEs).
 
-**Gotcha when scripting Electron directly:** this repo is often driven from inside a VS Code-hosted terminal, which exports `ELECTRON_RUN_AS_NODE=1`. That makes `require('electron')` return the binary path string instead of the API object (`app` is `undefined`). Unset it for the launch: `env -u ELECTRON_RUN_AS_NODE ...`. `make electron` from a normal shell is unaffected.
+**Gotcha when scripting Electron directly:** this repo is often driven from inside a VS Code-hosted terminal, which exports `ELECTRON_RUN_AS_NODE=1`. That makes `require('electron')` return the binary path string instead of the API object (`app` is `undefined`). Unset it for the launch: `env -u ELECTRON_RUN_AS_NODE ...`. `make electron` from a normal shell is unaffected. Packaged builds ignore the variable (see Fuses).
+
+## Fuses
+
+[scripts/fuses.mjs](scripts/fuses.mjs), the `afterPack` hook, flips five of Electron's fuses in every packaged build: `RunAsNode`, `EnableNodeOptionsEnvironmentVariable` and `EnableNodeCliInspectArguments` off, `EnableEmbeddedAsarIntegrityValidation` and `OnlyLoadAppFromAsar` on. With the defaults, other code on the machine could run under the app's signed identity via `ELECTRON_RUN_AS_NODE`, `NODE_OPTIONS=--require`, or `--inspect`, or swap in a modified `app.asar`. electron-builder 25.1.8 has no `electronFuses` option, hence the hook. It runs before macOS signing so the Developer ID signature covers the flipped binary, and it re-applies an ad-hoc signature first so unsigned Apple Silicon builds still launch. `OnlyLoadAppFromAsar` only governs where Electron finds the app's entry point; `main.js` still imports the SvelteKit `handler.js` from `resources/web/` and spawns the sidecar from `resources/backend/`.
+
+What this rules out on a **packaged** build: `--inspect` (so main-process debugging) and Playwright's `_electron.launch`, which depends on it. Dev runs use the unmodified Electron in `node_modules`, so both still work there. To inspect a packaged build, launch it with `env -u ELECTRON_RUN_AS_NODE open -n job-applier.app --args --remote-debugging-port=9333` (a Chromium switch, not a fuse) and attach over CDP. Read the fuses of a build with `npx electron-fuses read --app <path>`.
 
 ## Auto-update (electron-updater)
 
