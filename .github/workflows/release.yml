@@ -23,6 +23,15 @@ jobs:
   build:
     name: Build installer (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    # Electron and electron-builder's helper binaries (appimage, fpm, nsis,
+    # winCodeSign) download from GitHub Releases. Keeping them in one cached folder
+    # means a run only downloads after an electron/electron-builder bump. app-builder
+    # reads ELECTRON_CACHE and ELECTRON_BUILDER_CACHE; electron's own postinstall
+    # (run by `npm ci` in desktop/) reads electron_config_cache.
+    env:
+      ELECTRON_CACHE: ${{ github.workspace }}/.electron-cache/electron
+      electron_config_cache: ${{ github.workspace }}/.electron-cache/electron
+      ELECTRON_BUILDER_CACHE: ${{ github.workspace }}/.electron-cache/electron-builder
     strategy:
       fail-fast: false
       matrix:
@@ -71,6 +80,16 @@ jobs:
           npm ci
           npm run build
 
+      # Restored before `npm ci` in desktop/, whose electron postinstall also
+      # downloads the Electron zip. The key changes only when the lockfile does.
+      - name: Cache Electron + electron-builder downloads
+        uses: actions/cache@v6
+        with:
+          path: |
+            ${{ env.ELECTRON_CACHE }}
+            ${{ env.ELECTRON_BUILDER_CACHE }}
+          key: electron-downloads-${{ runner.os }}-${{ hashFiles('desktop/package-lock.json') }}
+
       # PyInstaller runs natively, so Windows produces the .exe sidecar and Linux
       # the ELF. Output: dist/job-applier-backend/ (referenced by electron-builder).
       - name: Freeze backend sidecar
@@ -79,13 +98,15 @@ jobs:
       # Build the installer WITHOUT uploading; the guard runs before anything ships.
       # Windows and Linux are unsigned by design, so no signing secrets reach them:
       # a CSC_LINK in this step's env would make electron-builder try to sign the
-      # Windows installer.
+      # Windows installer. build_with_retry.sh retries a failed download (up to 3
+      # attempts) and fails any other error at once.
       - name: Build installer
         if: runner.os != 'macOS'
         working-directory: desktop
+        shell: bash
         run: |
           npm ci
-          npx electron-builder --publish never
+          scripts/build_with_retry.sh --publish never
 
       # macOS ships signed + notarized; an unsigned Mac build can't auto-update and
       # Gatekeeper blocks it. Fail early, before the long build, if a secret is
@@ -155,7 +176,9 @@ jobs:
           printf '%s' "$APPLE_API_KEY_P8" > "$key_path"
           export APPLE_API_KEY="$key_path"
           npm ci
-          npx electron-builder --publish never -c.mac.forceCodeSigning=true
+          # Retries only a download failure from before signing started, so a
+          # retry can never re-sign or re-notarize.
+          scripts/build_with_retry.sh --publish never -c.mac.forceCodeSigning=true
 
           # electron-builder signs the dmg but notarizes only the app inside it.
           # Notarize and staple the dmg too, so it passes Gatekeeper on its own.
