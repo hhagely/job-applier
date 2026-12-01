@@ -153,11 +153,30 @@ jobs:
           export APPLE_API_KEY="$key_path"
           npm ci
           npx electron-builder --publish never -c.mac.forceCodeSigning=true
+
+          # electron-builder signs the dmg but notarizes only the app inside it.
+          # Notarize and staple the dmg too, so it passes Gatekeeper on its own.
+          # --wait exits 0 whatever Apple decides, so check the status and print
+          # Apple's log when it isn't Accepted.
+          for dmg in dist/*.dmg; do
+            result="$(xcrun notarytool submit "$dmg" --key "$key_path" \
+              --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER" \
+              --wait --output-format json)" || true
+            echo "$result"
+            status="$(printf '%s' "$result" | jq -r .status)"
+            if [ "$status" != "Accepted" ]; then
+              xcrun notarytool log "$(printf '%s' "$result" | jq -r .id)" \
+                --key "$key_path" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER" || true
+              echo "::error::Notarizing $dmg returned $status"
+              exit 1
+            fi
+            xcrun stapler staple "$dmg"
+          done
           rm -f "$key_path"
           security delete-keychain "$keychain"
 
-      # Defense in depth: refuse to upload a Mac app that isn't signed, accepted by
-      # Gatekeeper, and stapled.
+      # Defense in depth: refuse to upload a Mac app or dmg that isn't signed,
+      # accepted by Gatekeeper, and stapled.
       - name: Verify macOS signature + notarization
         if: runner.os == 'macOS'
         run: |
@@ -165,6 +184,17 @@ jobs:
           codesign --verify --deep --strict --verbose=2 "$app"
           spctl -a -vv "$app"
           xcrun stapler validate "$app"
+          shopt -s nullglob
+          dmgs=(desktop/dist/*.dmg)
+          if [ ${#dmgs[@]} -eq 0 ]; then
+            echo "::error::No dmg was built"
+            exit 1
+          fi
+          for dmg in "${dmgs[@]}"; do
+            codesign --verify --strict --verbose=2 "$dmg"
+            spctl -a -vv -t open --context context:primary-signature "$dmg"
+            xcrun stapler validate "$dmg"
+          done
 
       # Data-isolation guard (Workstream A2): refuse to ship if the packaged tree
       # contains a DB, a resumes/ payload, or applications/<id>/ drafts. Nothing has
