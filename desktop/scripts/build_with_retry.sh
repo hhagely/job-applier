@@ -26,15 +26,11 @@ download_failure() {
 		printf '%s\n' "$url"
 		return
 	fi
-	# A download that started but never finished, with app-builder's download
-	# package in the stack trace.
+	# Any other error from app-builder's download package (a DNS or connection
+	# failure reads `⨯ Get "<url>": dial tcp: ...`). Name the URL on the error line.
 	if grep -q 'app-builder/pkg/download' "$log"; then
-		url="$(awk '
-			/• downloading / { for (i = 1; i <= NF; i++) if ($i ~ /^url=/) open[substr($i, 5)] = 1 }
-			/• downloaded /  { for (i = 1; i <= NF; i++) if ($i ~ /^url=/) delete open[substr($i, 5)] }
-			END { for (u in open) { print u; exit } }
-		' "$log")"
-		printf '%s\n' "${url:-an electron-builder download}"
+		url="$(grep '⨯' "$log" | grep -oE 'https?://[^" ]+' | head -n1 | sed 's/:$//')"
+		printf '%s\n' "${url:-a file}"
 	fi
 }
 
