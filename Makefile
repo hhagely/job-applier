@@ -27,8 +27,16 @@ electron: build-web ## Run the Electron desktop shell from source (dev version-t
 electron-dev: ## Hot-reload dev shell: backend (--reload) + Vite HMR renderer + auto-restart Electron on main-process edits
 	cd desktop && npm run dev
 
-sidecar: ## Freeze the Python backend into a standalone binary (dist/job-applier-backend/)
-	uv run pyinstaller --noconfirm --clean desktop/sidecar/job-applier-backend.spec
+# macOS packs a backend per architecture (see mac.extraResources in
+# desktop/electron-builder.yml), so the sidecar goes to dist/<arch>/ there.
+ifeq ($(shell uname -s),Darwin)
+SIDECAR_DISTPATH := dist/$(if $(filter x86_64,$(shell uname -m)),x64,arm64)
+else
+SIDECAR_DISTPATH := dist
+endif
+
+sidecar: ## Freeze the Python backend into a standalone binary (dist/job-applier-backend/; dist/<arch>/ on macOS)
+	uv run pyinstaller --noconfirm --clean --distpath $(SIDECAR_DISTPATH) desktop/sidecar/job-applier-backend.spec
 
 dist: stamp-version build-web sidecar ## Build the installable desktop app (desktop/dist/); macOS signs + notarizes when a Developer ID is available
 	cd desktop && npm run dist

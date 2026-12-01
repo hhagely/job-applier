@@ -26,7 +26,9 @@ publish:
 afterPack: scripts/fuses.mjs
 
 # Only the shell code goes into the app bundle; the backend sidecar and the
-# built SvelteKit server ride along as unpacked resources.
+# built SvelteKit server ride along as unpacked resources. The backend is listed
+# per platform below (each platform's list is added to this one), because macOS
+# builds two architectures and takes each one's backend from its own folder.
 # NOTE: this list scopes the app's OWN source only. electron-builder additionally
 # bundles every *production* dependency from node_modules automatically — that's how
 # electron-updater (the one runtime dep, in package.json "dependencies") ships. Do
@@ -38,9 +40,6 @@ files:
   - package.json
 
 extraResources:
-  # PyInstaller onedir backend -> resources/backend/
-  - from: ../dist/job-applier-backend
-    to: backend
   # Built SvelteKit adapter-node server -> resources/web/ (handler.js + chunks)
   - from: ../web/build
     to: web
@@ -49,15 +48,30 @@ win:
   target:
     - nsis
   icon: build/icon.ico
+  # PyInstaller onedir backend -> resources/backend/
+  extraResources:
+    - from: ../dist/job-applier-backend
+      to: backend
 
 mac:
   # The zip is what electron-updater downloads on macOS (it can't apply a dmg);
-  # the dmg is what people install from.
+  # the dmg is what people install from. No arch here: a target's own arch list
+  # can't be narrowed from the CLI, so the arch comes from the command line. The
+  # release workflow passes `--arm64 --x64` (one run, so one latest-mac.yml lists
+  # both zips and electron-updater picks the one for its Mac); `make dist` builds
+  # the host's arch.
   target:
-    - target: dmg
-      arch: arm64
-    - target: zip
-      arch: arm64
+    - dmg
+    - zip
+  # Names the zips -arm64-mac.zip and -x64-mac.zip, so both carry their arch
+  # (the dmg has its own artifactName below).
+  artifactName: ${productName}-${version}-${arch}-mac.${ext}
+  # PyInstaller can't cross-build, so each arch's backend is frozen by a Python of
+  # that arch (`make sidecar` writes dist/<arch>/; the release job freezes x64 under
+  # Rosetta) and packed into its own app.
+  extraResources:
+    - from: ../dist/${arch}/job-applier-backend
+      to: backend
   category: public.app-category.productivity
   # A 1024px PNG; electron-builder converts it to .icns.
   icon: build/icon.png
@@ -92,6 +106,10 @@ linux:
     - deb
   category: Utility
   icon: build/icon.png
+  # PyInstaller onedir backend -> resources/backend/
+  extraResources:
+    - from: ../dist/job-applier-backend
+      to: backend
   # The fpm/deb target aborts without a maintainer + project homepage
   # ("specify author email / deb maintainer"). homepage comes from
   # package.json; the maintainer is set explicitly here.

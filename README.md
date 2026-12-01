@@ -26,11 +26,11 @@ latest installer for your OS from the
   certificate.)
 - **Linux** — `job-applier-<version>.AppImage` (`chmod +x` then run) or the
   `.deb` (`sudo apt install ./job-applier_<version>_amd64.deb`).
-- **macOS** (Apple Silicon) — `job-applier-<version>-arm64.dmg`. Open it and
-  drag **job-applier** into Applications. The Mac build is signed and notarized,
-  so it opens without a Gatekeeper warning, and it updates itself in place.
-  Intel Macs aren't built; run from source
-  (**[Running from source](#running-from-source)**) on one.
+- **macOS** — `job-applier-<version>-arm64.dmg` for Apple Silicon (M1 and
+  later), or `job-applier-<version>-x64.dmg` for Intel Macs (macOS 12 Monterey
+  or newer). Open it and drag **job-applier** into Applications. Both builds are
+  signed and notarized, so they open without a Gatekeeper warning, and each
+  updates itself in place with the build for its own chip.
 
 On first launch the app walks you through a short **onboarding** flow: pick an
 AI CLI, upload your resume, and pull the first batch of jobs. See
@@ -260,8 +260,7 @@ and the app runs fully, minus the AI features, with no provider installed.
 
 ## Running from source
 
-Only needed if you're working on the app itself (or on an Intel Mac, which
-has no packaged build). The **[Getting started](#getting-started)** walkthrough above applies
+Only needed if you're working on the app itself. The **[Getting started](#getting-started)** walkthrough above applies
 either way — same UI, same flow.
 
 ```sh

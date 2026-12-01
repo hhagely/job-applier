@@ -26,9 +26,9 @@ jobs:
     # Electron and electron-builder's helper binaries (appimage, fpm, nsis,
     # winCodeSign) download from GitHub Releases. They live in one folder that
     # warm-electron-cache.yml caches on main, so a release downloads nothing unless
-    # that cache is missing. app-builder
-    # reads ELECTRON_CACHE and ELECTRON_BUILDER_CACHE; electron's own postinstall
-    # (run by `npm ci` in desktop/) reads electron_config_cache.
+    # that cache is missing. app-builder reads ELECTRON_CACHE and
+    # ELECTRON_BUILDER_CACHE; electron's own postinstall (run by `npm ci` in
+    # desktop/) reads electron_config_cache.
     env:
       ELECTRON_CACHE: ${{ github.workspace }}/.electron-cache/electron
       electron_config_cache: ${{ github.workspace }}/.electron-cache/electron
@@ -36,8 +36,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macos-latest is Apple Silicon, so the Mac build is arm64 only (as
-        # configured in electron-builder.yml).
+        # macos-latest is Apple Silicon. The Mac job builds both arm64 and x64 (the
+        # x64 backend frozen under Rosetta) in ONE electron-builder run: a second
+        # job would upload its own latest-mac.yml with --clobber and drop the
+        # other arch from the update feed.
         os: [windows-latest, ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@v7
@@ -85,19 +87,39 @@ jobs:
       # downloads the Electron zip. Restore only: a cache saved here would be
       # scoped to this tag and no later release could read it, so
       # warm-electron-cache.yml saves it on main. Key and paths must match that
-      # workflow's exactly.
+      # workflow's exactly. electron-builder.yml is in the key because its targets
+      # decide what gets downloaded (e.g. the darwin-x64 Electron zip).
       - name: Restore Electron + electron-builder downloads
         uses: actions/cache/restore@v6
         with:
           path: |
             ${{ env.ELECTRON_CACHE }}
             ${{ env.ELECTRON_BUILDER_CACHE }}
-          key: electron-downloads-${{ runner.os }}-${{ hashFiles('desktop/package-lock.json') }}
+          key: electron-downloads-${{ runner.os }}-${{ hashFiles('desktop/package-lock.json', 'desktop/electron-builder.yml') }}
 
       # PyInstaller runs natively, so Windows produces the .exe sidecar and Linux
       # the ELF. Output: dist/job-applier-backend/ (referenced by electron-builder).
       - name: Freeze backend sidecar
+        if: runner.os != 'macOS'
         run: uv run pyinstaller --noconfirm --clean desktop/sidecar/job-applier-backend.spec
+
+      # PyInstaller can't cross-build, so the Intel backend is frozen by an x86_64
+      # CPython running under Rosetta, from its own venv (uv picks x86_64 wheels
+      # because it asks that interpreter for its platform). Each arch goes to
+      # dist/<arch>/, which mac.extraResources in electron-builder.yml reads.
+      - name: Freeze backend sidecars (macOS arm64 + x64)
+        if: runner.os == 'macOS'
+        run: |
+          uv run pyinstaller --noconfirm --clean --distpath dist/arm64 \
+            --workpath build/pyinstaller-arm64 desktop/sidecar/job-applier-backend.spec
+          if ! arch -x86_64 /usr/bin/uname -m > /dev/null 2>&1; then
+            sudo softwareupdate --install-rosetta --agree-to-license
+          fi
+          uv python install cpython-3.12-macos-x86_64-none
+          UV_PROJECT_ENVIRONMENT=.venv-x64 uv sync --dev --python cpython-3.12-macos-x86_64-none
+          .venv-x64/bin/pyinstaller --noconfirm --clean --distpath dist/x64 \
+            --workpath build/pyinstaller-x64 desktop/sidecar/job-applier-backend.spec
+          file dist/arm64/job-applier-backend/job-applier-backend dist/x64/job-applier-backend/job-applier-backend
 
       # Build the installer WITHOUT uploading; the guard runs before anything ships.
       # Windows and Linux are unsigned by design, so no signing secrets reach them:
@@ -182,7 +204,7 @@ jobs:
           npm ci
           # Retries only a download failure from before signing started, so a
           # retry can never re-sign or re-notarize.
-          scripts/build_with_retry.sh --publish never -c.mac.forceCodeSigning=true
+          scripts/build_with_retry.sh --publish never --arm64 --x64 -c.mac.forceCodeSigning=true
 
           # electron-builder signs the dmg but notarizes only the app inside it.
           # Notarize and staple the dmg too, so it passes Gatekeeper on its own.
@@ -215,14 +237,19 @@ jobs:
           done
 
       # Defense in depth: refuse to upload a Mac app or dmg that isn't signed,
-      # accepted by Gatekeeper, and stapled.
+      # accepted by Gatekeeper, and stapled, or whose backend is the wrong arch or
+      # doesn't serve the API. electron-builder writes the x64 app to dist/mac/.
       - name: Verify macOS signature + notarization
         if: runner.os == 'macOS'
         run: |
-          app=desktop/dist/mac-arm64/job-applier.app
-          codesign --verify --deep --strict --verbose=2 "$app"
-          spctl -a -vv "$app"
-          xcrun stapler validate "$app"
+          for pair in "mac-arm64:arm64:18731" "mac:x86_64:18732"; do
+            IFS=: read -r dir want_arch port <<< "$pair"
+            app="desktop/dist/$dir/job-applier.app"
+            codesign --verify --deep --strict --verbose=2 "$app"
+            spctl -a -vv "$app"
+            xcrun stapler validate "$app"
+            desktop/scripts/smoke_mac_backend.sh "$app" "$want_arch" "$port"
+          done
           shopt -s nullglob
           dmgs=(desktop/dist/*.dmg)
           if [ ${#dmgs[@]} -eq 0 ]; then

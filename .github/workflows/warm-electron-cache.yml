@@ -52,7 +52,7 @@ jobs:
           path: |
             ${{ env.ELECTRON_CACHE }}
             ${{ env.ELECTRON_BUILDER_CACHE }}
-          key: electron-downloads-${{ runner.os }}-${{ hashFiles('desktop/package-lock.json') }}
+          key: electron-downloads-${{ runner.os }}-${{ hashFiles('desktop/package-lock.json', 'desktop/electron-builder.yml') }}
 
       - name: Set up Node
         if: steps.cache.outputs.cache-hit != 'true'
@@ -72,6 +72,11 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: |
-          mkdir -p ../dist/job-applier-backend ../web/build
+          mkdir -p ../dist/job-applier-backend ../dist/arm64/job-applier-backend \
+            ../dist/x64/job-applier-backend ../web/build
           npm ci
-          scripts/build_with_retry.sh --publish never -c.dmg.sign=false -c.mac.notarize=false
+          # Both Mac arches, as release.yml builds them, so both Electron zips are
+          # cached. --arm64 --x64 would override the other platforms' arch.
+          archs=()
+          if [ "$RUNNER_OS" = macOS ]; then archs=(--arm64 --x64); fi
+          scripts/build_with_retry.sh --publish never "${archs[@]}" -c.dmg.sign=false -c.mac.notarize=false
