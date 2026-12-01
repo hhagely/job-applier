@@ -24,8 +24,9 @@ jobs:
     name: Build installer (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     # Electron and electron-builder's helper binaries (appimage, fpm, nsis,
-    # winCodeSign) download from GitHub Releases. Keeping them in one cached folder
-    # means a run only downloads after an electron/electron-builder bump. app-builder
+    # winCodeSign) download from GitHub Releases. They live in one folder that
+    # warm-electron-cache.yml caches on main, so a release downloads nothing unless
+    # that cache is missing. app-builder
     # reads ELECTRON_CACHE and ELECTRON_BUILDER_CACHE; electron's own postinstall
     # (run by `npm ci` in desktop/) reads electron_config_cache.
     env:
@@ -81,9 +82,12 @@ jobs:
           npm run build
 
       # Restored before `npm ci` in desktop/, whose electron postinstall also
-      # downloads the Electron zip. The key changes only when the lockfile does.
-      - name: Cache Electron + electron-builder downloads
-        uses: actions/cache@v6
+      # downloads the Electron zip. Restore only: a cache saved here would be
+      # scoped to this tag and no later release could read it, so
+      # warm-electron-cache.yml saves it on main. Key and paths must match that
+      # workflow's exactly.
+      - name: Restore Electron + electron-builder downloads
+        uses: actions/cache/restore@v6
         with:
           path: |
             ${{ env.ELECTRON_CACHE }}

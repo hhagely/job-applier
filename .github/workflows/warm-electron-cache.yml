@@ -1,0 +1,77 @@
+# Keeps the Electron + electron-builder download cache that release.yml restores.
+#
+# A workflow run can only restore caches saved on its own ref or on the default
+# branch, and every release tag is its own ref, so a cache saved by a release run
+# is invisible to the next release. This job saves the cache on main instead.
+# GitHub evicts a cache nobody has read for 7 days, so the schedule restores it
+# twice a week to keep it alive between releases.
+#
+# On a hit the job only restores. On a miss it builds an unsigned installer from
+# stub resources: the build exists only to download Electron and the helper
+# binaries (appimage, fpm, nsis, winCodeSign) into the cache folder. Nothing it
+# builds is kept.
+name: Warm Electron download cache
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - desktop/package-lock.json
+      - desktop/electron-builder.yml
+      - desktop/scripts/build_with_retry.sh
+      - .github/workflows/warm-electron-cache.yml
+  schedule:
+    - cron: '17 6 * * 1,4'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  warm:
+    name: Warm cache (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    # Must match release.yml exactly: the cache's version is derived from these
+    # paths, so a different spelling would never be restored there.
+    env:
+      ELECTRON_CACHE: ${{ github.workspace }}/.electron-cache/electron
+      electron_config_cache: ${{ github.workspace }}/.electron-cache/electron
+      ELECTRON_BUILDER_CACHE: ${{ github.workspace }}/.electron-cache/electron-builder
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v7
+
+      # Same key as release.yml. Saved at the end of the job only on a miss.
+      - name: Cache Electron + electron-builder downloads
+        id: cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ${{ env.ELECTRON_CACHE }}
+            ${{ env.ELECTRON_BUILDER_CACHE }}
+          key: electron-downloads-${{ runner.os }}-${{ hashFiles('desktop/package-lock.json') }}
+
+      - name: Set up Node
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      # Empty stand-ins for the backend sidecar and web bundle that
+      # electron-builder.yml packs as extraResources. The Mac build is unsigned:
+      # signing doesn't download anything, and no secrets reach this workflow.
+      - name: Build installer to fill the cache
+        if: steps.cache.outputs.cache-hit != 'true'
+        working-directory: desktop
+        shell: bash
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          mkdir -p ../dist/job-applier-backend ../web/build
+          npm ci
+          scripts/build_with_retry.sh --publish never -c.dmg.sign=false -c.mac.notarize=false
