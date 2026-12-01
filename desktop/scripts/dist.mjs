@@ -25,14 +25,18 @@ function hasDeveloperId() {
 }
 
 const env = { ...process.env };
+const args = process.argv.slice(2);
 if (process.platform === 'darwin' && !env.CSC_LINK && !env.CSC_NAME && !hasDeveloperId()) {
 	env.CSC_IDENTITY_AUTO_DISCOVERY = 'false';
+	// The dmg signer ignores CSC_IDENTITY_AUTO_DISCOVERY and falls back to any
+	// "Mac Developer" identity, so turn it off explicitly too.
+	args.push('-c.dmg.sign=false');
 	console.warn(
 		'dist: no "Developer ID Application" identity or CSC_LINK found; building an unsigned Mac app.'
 	);
 }
 
-const result = spawnSync('npx', ['electron-builder', ...process.argv.slice(2)], {
+const result = spawnSync('npx', ['electron-builder', ...args], {
 	stdio: 'inherit',
 	env,
 	shell: process.platform === 'win32'

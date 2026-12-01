@@ -77,6 +77,14 @@ mac:
 dmg:
   # Space-free for the same reason as nsis.artifactName below.
   artifactName: ${productName}-${version}-${arch}.${ext}
+  # Sign the dmg with the same Developer ID as the app (skipped when scripts/dist.mjs
+  # builds unsigned). electron-builder notarizes only the app, so the release
+  # workflow notarizes and staples the dmg after the build. Stapling rewrites the
+  # file, so the dmg is left out of latest-mac.yml and gets no blockmap: a hash
+  # recorded at build time would no longer match. electron-updater only ever
+  # downloads the zip on macOS.
+  sign: true
+  writeUpdateInfo: false
 
 linux:
   target:
