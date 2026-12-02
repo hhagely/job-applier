@@ -534,26 +534,29 @@ function registerWindowIpc() {
 // Native pickers for Settings -> Backups. They return a path (or null when
 // cancelled); the renderer posts it to a form action and the backend reads or
 // writes that path itself, so a backup never travels through the web server.
-function registerBackupIpc() {
-	ipcMain.handle('backup:pickFolder', async (e, defaultPath) => {
-		const win = BrowserWindow.fromWebContents(e.sender);
-		const result = await dialog.showOpenDialog(win, {
-			title: 'Choose a backup folder',
-			defaultPath: typeof defaultPath === 'string' ? defaultPath : undefined,
-			properties: ['openDirectory', 'createDirectory']
-		});
-		return result.canceled ? null : (result.filePaths[0] ?? null);
+async function pickPath(e, defaultPath, options) {
+	const win = BrowserWindow.fromWebContents(e.sender);
+	const result = await dialog.showOpenDialog(win, {
+		...options,
+		defaultPath: typeof defaultPath === 'string' ? defaultPath : undefined
 	});
-	ipcMain.handle('backup:pickFile', async (e, defaultPath) => {
-		const win = BrowserWindow.fromWebContents(e.sender);
-		const result = await dialog.showOpenDialog(win, {
+	return result.canceled ? null : (result.filePaths[0] ?? null);
+}
+
+function registerBackupIpc() {
+	ipcMain.handle('backup:pickFolder', (e, defaultPath) =>
+		pickPath(e, defaultPath, {
+			title: 'Choose a backup folder',
+			properties: ['openDirectory', 'createDirectory']
+		})
+	);
+	ipcMain.handle('backup:pickFile', (e, defaultPath) =>
+		pickPath(e, defaultPath, {
 			title: 'Restore from a backup',
-			defaultPath: typeof defaultPath === 'string' ? defaultPath : undefined,
 			properties: ['openFile'],
 			filters: [{ name: 'job-applier backup', extensions: ['zip'] }]
-		});
-		return result.canceled ? null : (result.filePaths[0] ?? null);
-	});
+		})
+	);
 }
 
 // SIGTERM the sidecar and resolve once it's actually gone (SIGKILL, then give up,
