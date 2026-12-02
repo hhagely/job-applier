@@ -9,13 +9,14 @@ taking the backup's. The caller keeps background tasks out for the duration
 
 from __future__ import annotations
 
+import logging
 import shutil
 import sqlite3
 import uuid
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Optional
+from typing import NoReturn, Optional
 
 from job_applier.backup._core import (
     DB_NAME,
@@ -32,6 +33,8 @@ from job_applier.backup.settings import read_machine_local, write_values
 from job_applier import drafts
 from job_applier.config import settings
 from job_applier.models.db import JobPosting, Resume
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -198,15 +201,38 @@ def _swap_in(staging: Path) -> None:
             else:
                 dest.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
-        for f in _db_files(settings.db_path):
-            f.unlink(missing_ok=True)
-        for target in (settings.resumes_dir, settings.applications_dir):
-            if target.exists():
-                shutil.rmtree(target, ignore_errors=True)
-        for original, dest in moved:
-            shutil.move(str(dest), str(original))
-        shutil.rmtree(aside, ignore_errors=True)
-        raise BackupError(
-            f"Restore failed and your data was left as it was: {exc.strerror or exc}"
-        ) from exc
+        _roll_back(moved, aside, exc)
     shutil.rmtree(aside, ignore_errors=True)
+
+
+def _roll_back(moved: list[tuple[Path, Path]], aside: Path, cause: OSError) -> NoReturn:
+    """Put the moved-aside originals back after a failed swap, then raise.
+
+    Each move back is attempted on its own, so one that fails (a file still held
+    open on Windows, say) doesn't stop the rest. If any fail, ``aside`` is kept
+    and the error names it: that folder is then the only copy of those files.
+
+    Raises:
+        BackupError: always; says whether the original data is back in place.
+    """
+    for f in _db_files(settings.db_path):
+        f.unlink(missing_ok=True)
+    for target in (settings.resumes_dir, settings.applications_dir):
+        if target.exists():
+            shutil.rmtree(target, ignore_errors=True)
+    stuck: list[str] = []
+    for original, dest in moved:
+        try:
+            shutil.move(str(dest), str(original))
+        except OSError as exc:
+            log.error("couldn't put %s back at %s: %s", dest, original, exc)
+            stuck.append(original.name)
+    reason = cause.strerror or cause
+    if stuck:
+        raise BackupError(
+            f"Restore failed ({reason}), and some of your current data couldn't be put "
+            f"back ({', '.join(stuck)}). It's safe in {aside}; move it back to "
+            f"{settings.data_dir} before using the app."
+        ) from cause
+    shutil.rmtree(aside, ignore_errors=True)
+    raise BackupError(f"Restore failed and your data was left as it was: {reason}") from cause

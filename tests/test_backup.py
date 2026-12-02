@@ -11,6 +11,7 @@ import json
 import sqlite3
 import zipfile
 import zlib
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -574,3 +575,155 @@ def test_clean_draft_tree_removes_undecodable_drafts(tmp_path):
 
     assert drafts.clean_draft_tree(tmp_path) == 1
     assert sorted(p.name for p in d.iterdir()) == ["notes.txt"]
+
+
+# ---- more zip-safety cases ------------------------------------------------------------
+
+
+def _symlink_entry(name: str) -> zipfile.ZipInfo:
+    info = zipfile.ZipInfo(name)
+    info.external_attr = 0o120777 << 16  # S_IFLNK | rwxrwxrwx
+    return info
+
+
+@pytest.mark.parametrize(
+    "extra, manifest_bytes, message",
+    [
+        ([(_symlink_entry("resumes/link.pdf"), b"/etc/passwd")], None, "unexpected file"),
+        ([("resumes\\..\\evil.txt", b"x")], None, "unexpected file"),
+        ([("C:evil.txt", b"x")], None, "unexpected file"),
+        ([("resumes", b"x")], None, "unexpected file"),
+        ([], b"[1]", "manifest is unreadable"),
+        ([], b"{not json", "manifest is unreadable"),
+        ([], json.dumps({"format": 2, "app_version": __version__}).encode(), "newer"),
+        ([], json.dumps({"format": 0, "app_version": __version__}).encode(), "unreadable"),
+    ],
+    ids=["symlink", "backslash", "drive-letter", "bare-prefix", "manifest-list", "manifest-not-json", "newer-format", "format-zero"],
+)
+def test_more_unsafe_or_malformed_backups_are_refused(machine_a, tmp_path, extra, manifest_bytes, message):
+    _seed()
+    path = tmp_path / "bad.zip"
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr(
+            backup.MANIFEST_NAME,
+            manifest_bytes if manifest_bytes is not None else json.dumps(_manifest()),
+        )
+        zf.writestr(backup.DB_NAME, _empty_db_bytes(tmp_path))
+        for entry, data in extra:
+            zf.writestr(entry, data)
+
+    with pytest.raises(backup.BackupError, match=message):
+        backup.restore_backup(path)
+    assert _rows("SELECT COUNT(*) FROM jobposting") == [(1,)]
+
+
+def test_a_backup_made_on_windows_points_resumes_at_this_machine(machine_a, tmp_path):
+    _seed()
+    info = backup.create_backup()
+    # Rewrite the zip's DB as if it came from a Windows install.
+    staged = tmp_path / "win.db"
+    with zipfile.ZipFile(info.path) as zf:
+        staged.write_bytes(zf.read(backup.DB_NAME))
+        others = {n: zf.read(n) for n in zf.namelist() if n != backup.DB_NAME}
+    conn = sqlite3.connect(staged)
+    conn.execute(
+        "UPDATE resume SET pdf_path = 'C:\\Users\\x\\AppData\\Roaming\\job-applier\\resumes\\' || "
+        "substr(pdf_path, length(rtrim(pdf_path, replace(pdf_path, '/', ''))) + 1)"
+    )
+    conn.commit()
+    conn.close()
+    win_zip = tmp_path / "from-windows.zip"
+    with zipfile.ZipFile(win_zip, "w") as zf:
+        zf.writestr(backup.DB_NAME, staged.read_bytes())
+        for name, data in others.items():
+            zf.writestr(name, data)
+
+    backup.restore_backup(win_zip)
+
+    paths = sorted(p for (p,) in _rows("SELECT pdf_path FROM resume"))
+    assert paths == [str(settings.resumes_dir / "alice.pdf"), str(settings.resumes_dir / "bob.pdf")]
+    assert all(Path(p).is_file() for p in paths)
+
+
+# ---- settings parsing and the schedule -------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "stored, frequency, keep",
+    [
+        ({"backup_frequency": "hourly"}, "off", contracts.DEFAULT_BACKUP_KEEP),
+        ({"backup_keep": "abc"}, "off", contracts.DEFAULT_BACKUP_KEEP),
+        ({"backup_keep": "999"}, "off", contracts.MAX_BACKUP_KEEP),
+        ({"backup_keep": "0"}, "off", contracts.MIN_BACKUP_KEEP),
+        ({"backup_frequency": "weekly", "backup_keep": "7"}, "weekly", 7),
+    ],
+    ids=["unknown-frequency", "keep-not-a-number", "keep-too-high", "keep-too-low", "valid"],
+)
+def test_read_settings_falls_back_on_bad_stored_values(machine_a, stored, frequency, keep):
+    from job_applier.backup.settings import write_values
+
+    write_values(stored)
+    cfg = backup.read_settings()
+    assert (cfg.frequency, cfg.keep) == (frequency, keep)
+
+
+_NOW = datetime(2026, 12, 2, 12, 0, tzinfo=timezone.utc)
+
+
+@pytest.mark.parametrize(
+    "frequency, last, due",
+    [
+        ("off", None, False),
+        ("daily", None, True),
+        ("daily", (_NOW - timedelta(hours=23)).isoformat(), False),
+        ("daily", (_NOW - timedelta(hours=25)).isoformat(), True),
+        ("weekly", (_NOW - timedelta(days=6)).isoformat(), False),
+        ("weekly", (_NOW - timedelta(days=7)).isoformat(), True),
+        ("daily", "not a timestamp", True),
+        ("daily", "2026-12-02T00:30:00", False),  # naive: read as UTC
+    ],
+    ids=["off", "never-run", "daily-not-yet", "daily-due", "weekly-not-yet", "weekly-due", "garbage", "naive-utc"],
+)
+def test_auto_backup_due(frequency, last, due):
+    cfg = backup.BackupSettings(folder="/x", default_folder="/x", frequency=frequency, keep=5, last_auto_at=last)
+    assert backup.auto_backup_due(cfg, now=_NOW) is due
+
+
+def test_auto_backup_prunes_older_automatic_backups(machine_a):
+    _seed()
+    folder = backup.default_folder()
+    folder.mkdir(parents=True, exist_ok=True)
+    for day in ("01", "02", "03"):
+        (folder / f"job-applier-auto-202601{day}-000000.zip").write_bytes(b"")
+    (folder / "job-applier-manual-20260101-000000.zip").write_bytes(b"")
+    backup.update_settings(frequency="daily", keep=2)
+
+    made = backup.maybe_auto_backup()
+
+    autos = sorted(p.name for p in folder.glob("job-applier-auto-*.zip"))
+    assert autos == ["job-applier-auto-20260103-000000.zip", Path(made.path).name]
+    assert (folder / "job-applier-manual-20260101-000000.zip").exists()
+
+
+def test_a_rollback_that_cannot_put_files_back_says_where_they_are(machine_a, monkeypatch):
+    _seed()
+    info = backup.create_backup()
+    db.dispose_engine()
+    real_move = restore.shutil.move
+
+    def failing_move(src, dst):
+        if str(dst) == str(settings.applications_dir) and ".restore-" in str(src):
+            raise OSError(28, "No space left on device")
+        if ".pre-restore-" in str(src) and str(dst) == str(settings.resumes_dir):
+            raise OSError(13, "Permission denied")
+        return real_move(src, dst)
+
+    monkeypatch.setattr(restore.shutil, "move", failing_move)
+    with pytest.raises(backup.BackupError, match="couldn't be put back") as err:
+        backup.restore_backup(Path(info.path))
+
+    kept = list(settings.data_dir.glob(".pre-restore-*"))
+    assert len(kept) == 1 and str(kept[0]) in str(err.value)
+    assert any(p.name.endswith("resumes") for p in kept[0].iterdir())
+    # What could be put back, was.
+    assert _rows("SELECT COUNT(*) FROM jobposting") == [(1,)]
