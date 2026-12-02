@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import OperationalError
 from sqlmodel import Session, select
 
-from job_applier import __version__, backup, profiles, services
+from job_applier import __version__, backup, profiles, services, startup
 from job_applier.ai import tasks as ai_tasks
 from job_applier.api import backup as backup_router
 from job_applier.api import blacklist as blacklist_router
@@ -52,25 +52,13 @@ from job_applier.models.db import (
     FilterStatus,
     JobPosting,
     MatchScoreHistory,
-    create_db_and_tables,
     get_session,
 )
-from job_applier.sources.refresh import seed_if_empty
 from job_applier.updates import check_for_update
 
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
-    create_db_and_tables()
-    # Drafts became per-profile; existing ones belong to the profile that owned
-    # them (the migrated Default). Filesystem, so not in create_db_and_tables.
-    profiles.adopt_legacy_drafts()
-    # Seed the per-company source slugs on first boot. The desktop app and
-    # `make api` only ever run the server (never `job-applier init`), so without
-    # this a fresh DB — e.g. the packaged app's userData dir — starts with an
-    # empty SourceSlug table and ingest silently runs only the config-free
-    # aggregators (no Greenhouse/Lever/Oracle/...). Idempotent + per-source, so
-    # it's a no-op on an already-populated DB and cheap to run every boot.
-    seed_if_empty()
+    startup.prepare_data()
     # Off by default; when the user turned it on and one is due, write it on a
     # background thread so launch isn't held up by zipping the data.
     backup.start_auto_backup_thread()
