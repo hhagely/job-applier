@@ -61,6 +61,10 @@ describe('BackupCard', () => {
 
 		expect(screen.getByLabelText('Backup folder')).toHaveValue('/drive');
 		expect(screen.getByLabelText('Backup frequency')).toHaveValue('weekly');
+		expect(screen.getByLabelText('Automatic backups to keep')).toHaveValue(5);
+		expect(
+			screen.getByText(/older automatic ones beyond this number are deleted/)
+		).toBeInTheDocument();
 		expect(screen.getByText(/1,200 jobs · 2 profiles · 2 resumes/)).toBeInTheDocument();
 		expect(screen.getByText(broken.error!)).toBeInTheDocument();
 		const [restoreGood, restoreBroken] = screen.getAllByRole('button', {

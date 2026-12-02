@@ -131,13 +131,27 @@
 							{#if backups.settings.last_auto_at}Last automatic backup: {when(backups.settings.last_auto_at)}.{/if}
 						</div>
 					</div>
-					<div class="auto-ctl">
-						<select class="input" name="frequency" value={backups.settings.frequency} aria-label="Backup frequency">
-							{#each BACKUP_FREQUENCIES as f (f)}
-								<option value={f}>{FREQUENCY_LABEL[f]}</option>
-							{/each}
-						</select>
-						<span class="unit">keep</span>
+					<select
+						class="input freq"
+						name="frequency"
+						value={backups.settings.frequency}
+						aria-label="Backup frequency"
+					>
+						{#each BACKUP_FREQUENCIES as f (f)}
+							<option value={f}>{FREQUENCY_LABEL[f]}</option>
+						{/each}
+					</select>
+				</div>
+				<div class="set-row">
+					<div class="sr-main">
+						<div class="sr-t">Automatic backups to keep</div>
+						<div class="sr-d">
+							After each automatic backup, older automatic ones beyond this number are deleted.
+							Backups you make with <strong>Back up now</strong>, and the copy saved before a
+							restore, are never deleted.
+						</div>
+					</div>
+					<div class="keep-ctl">
 						<input
 							class="input keep"
 							type="number"
@@ -148,6 +162,7 @@
 							step="1"
 							aria-label="Automatic backups to keep"
 						/>
+						<span class="unit">backups</span>
 					</div>
 				</div>
 				<button type="submit" class="btn primary" style="margin-top:12px">Save</button>
@@ -283,12 +298,16 @@
 		flex: 1;
 		min-width: 0;
 	}
-	.auto-ctl {
+	.freq {
+		width: 130px;
+		flex: none;
+	}
+	.keep-ctl {
 		display: inline-flex;
 		align-items: center;
 		gap: 7px;
 	}
-	.auto-ctl .keep {
+	.keep-ctl .keep {
 		width: 70px;
 	}
 	.unit {
