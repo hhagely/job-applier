@@ -82,6 +82,14 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+@app.exception_handler(backup.BackupError)
+async def _backup_error(_request: Request, exc: backup.BackupError):
+    """Backup failures carry a message for the user: busy is a 409 (try again
+    shortly), anything else a 422 (this file / folder won't do)."""
+    status = 409 if isinstance(exc, backup.BackupBusy) else 422
+    return JSONResponse(status_code=status, content={"detail": str(exc)})
+
+
 @app.exception_handler(ai_tasks.TasksBlocked)
 async def _tasks_blocked(_request: Request, exc: ai_tasks.TasksBlocked):
     """A task was started while a restore holds the runner (``tasks.exclusive``):

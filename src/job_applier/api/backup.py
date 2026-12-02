@@ -1,4 +1,7 @@
-"""Backup and restore endpoints, edited on ``/settings``. See ``backup.py``.
+"""Backup and restore endpoints, edited on ``/settings``. See the ``backup`` package.
+
+A ``BackupError`` from any of them becomes a 409 (busy) or 422 through the
+handler in ``api/app.py``, so none of these catch it themselves.
 
 Every endpoint takes or returns file *paths* rather than streaming the zip: the
 API only listens on loopback, the desktop shell's native pickers hand over a
@@ -30,11 +33,6 @@ def _out(info: backup.BackupInfo) -> BackupOut:
     return BackupOut(**asdict(info))
 
 
-def _error(exc: backup.BackupError) -> HTTPException:
-    status = 409 if isinstance(exc, backup.BackupBusy) else 422
-    return HTTPException(status_code=status, detail=str(exc))
-
-
 @router.get("/api/backup", response_model=BackupStateOut)
 def read_backup_state() -> BackupStateOut:
     cfg = backup.read_settings()
@@ -46,27 +44,18 @@ def read_backup_state() -> BackupStateOut:
 
 @router.patch("/api/backup/settings", response_model=BackupSettingsOut)
 def update_backup_settings(body: BackupSettingsUpdate) -> BackupSettingsOut:
-    try:
-        cfg = backup.update_settings(folder=body.folder, frequency=body.frequency, keep=body.keep)
-    except backup.BackupError as exc:
-        raise _error(exc) from exc
+    cfg = backup.update_settings(folder=body.folder, frequency=body.frequency, keep=body.keep)
     return BackupSettingsOut(**asdict(cfg))
 
 
 @router.post("/api/backup", response_model=BackupOut)
 def create_backup() -> BackupOut:
-    try:
-        return _out(backup.create_backup(backup.KIND_MANUAL))
-    except backup.BackupError as exc:
-        raise _error(exc) from exc
+    return _out(backup.create_backup(backup.KIND_MANUAL))
 
 
 @router.post("/api/backup/inspect", response_model=BackupOut)
 def inspect_backup(body: BackupPathIn) -> BackupOut:
-    try:
-        return _out(backup.inspect_backup(Path(body.path)))
-    except backup.BackupError as exc:
-        raise _error(exc) from exc
+    return _out(backup.inspect_backup(Path(body.path)))
 
 
 @router.post("/api/backup/restore", response_model=RestoreOut)
@@ -83,8 +72,6 @@ def restore_backup(body: BackupPathIn) -> RestoreOut:
             status_code=409,
             detail=f"Wait for the running {exc.kind} task to finish, then restore.",
         ) from exc
-    except backup.BackupError as exc:
-        raise _error(exc) from exc
     return RestoreOut(
         restored=_out(result.restored),
         safety_backup=_out(result.safety_backup) if result.safety_backup else None,
