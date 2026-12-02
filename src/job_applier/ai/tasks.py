@@ -30,7 +30,9 @@ threads).
 from __future__ import annotations
 
 import threading
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Callable, Literal, Optional
 from uuid import uuid4
@@ -55,6 +57,22 @@ _tasks: "dict[str, TaskState]" = {}
 # to one connected client. Guarded by ``_lock`` alongside ``_tasks``/``_executors``.
 _subscribers: "set[Callable[[TaskSnapshot], None]]" = set()
 _lock = threading.Lock()
+# Set while an ``exclusive()`` section runs (a backup restore swapping the DB):
+# ``start_task`` refuses new work until it clears. Guarded by ``_lock``.
+_blocked_by: Optional[str] = None
+
+
+class TasksBlocked(RuntimeError):
+    """``start_task`` was called while an ``exclusive()`` section holds the
+    runner. The API maps it to a 409."""
+
+
+class TasksBusy(RuntimeError):
+    """``exclusive()`` was entered while a task is running (or queued)."""
+
+    def __init__(self, kind: str) -> None:
+        super().__init__(f"a {kind} task is running")
+        self.kind = kind
 
 
 def lane_for(kind: str) -> str:
@@ -152,10 +170,16 @@ def start_task(
     """Register a task and submit it. ``fn`` receives the ``TaskState`` to update
     as it makes progress and runs on the (single) worker thread. ``ref`` is an
     optional per-kind discriminator (e.g. a job id) echoed to subscribers.
-    ``profile_id`` pins the worker to a profile (callers pass the request's)."""
+    ``profile_id`` pins the worker to a profile (callers pass the request's).
+
+    Raises:
+        TasksBlocked: an ``exclusive()`` section (a restore) is in progress.
+    """
     tid = uuid4().hex
     state = TaskState(id=tid, kind=kind, total=total, ref=ref, profile_id=profile_id)
     with _lock:
+        if _blocked_by is not None:
+            raise TasksBlocked(f"Wait for the {_blocked_by} to finish, then try again.")
         _tasks[tid] = state
     # Announce the task immediately so an already-connected client sees it appear
     # before the first progress step.
@@ -185,6 +209,32 @@ def _run(state: TaskState, fn: Callable[[TaskState], None]) -> None:
             from job_applier.models.scoping import current_profile_id
 
             current_profile_id.reset(token)
+
+
+@contextmanager
+def exclusive(reason: str) -> Iterator[None]:
+    """Hold the runner for work that must not overlap any task, e.g. a restore
+    replacing the database under every worker's feet. Checks and blocks in one
+    step under ``_lock``, so no task can slip in between the check and the work.
+    A queued task already counts: its state is ``running`` from ``start_task``.
+
+    Raises:
+        TasksBusy: a task is running or queued (``.kind`` names it).
+        TasksBlocked: another exclusive section already holds the runner.
+    """
+    global _blocked_by
+    with _lock:
+        if _blocked_by is not None:
+            raise TasksBlocked(f"Wait for the {_blocked_by} to finish, then try again.")
+        for state in _tasks.values():
+            if state.status == "running":
+                raise TasksBusy(state.kind)
+        _blocked_by = reason
+    try:
+        yield
+    finally:
+        with _lock:
+            _blocked_by = None
 
 
 def get_task(tid: str) -> "TaskState | None":

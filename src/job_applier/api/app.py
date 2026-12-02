@@ -82,6 +82,13 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+@app.exception_handler(ai_tasks.TasksBlocked)
+async def _tasks_blocked(_request: Request, exc: ai_tasks.TasksBlocked):
+    """A task was started while a restore holds the runner (``tasks.exclusive``):
+    the restore is about to replace the database the task would write to."""
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+
 @app.exception_handler(OperationalError)
 async def _database_locked(_request: Request, exc: OperationalError):
     """Turn a lost race for SQLite's write lock into an actionable 503.
