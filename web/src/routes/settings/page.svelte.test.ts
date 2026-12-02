@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
-import type { Provider } from '$lib/api';
+import type { BackupState, Provider } from '$lib/api';
 
 // use:enhance needs a runtime action; a no-op is enough for render tests.
 vi.mock('$app/forms', () => ({ enhance: () => ({}) }));
@@ -16,6 +16,7 @@ function makeData(overrides = {}) {
 		version: '0.1.3',
 		profile: null,
 		prefs: { ghosted_after_days: 45 },
+		backups: null as BackupState | null,
 		ai: {
 			providers: [
 				{

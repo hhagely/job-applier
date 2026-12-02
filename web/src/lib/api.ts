@@ -85,6 +85,45 @@ export interface Preferences {
 	ghosted_after_days: number;
 }
 
+/** One backup zip. Mirrors `BackupOut` in api/schemas.py; `error` is set for a
+ *  file in the backup folder that isn't a restorable backup. */
+export interface Backup {
+	path: string;
+	filename: string;
+	kind: 'manual' | 'auto' | 'pre-restore';
+	created_at: string | null;
+	app_version: string | null;
+	size_bytes: number;
+	counts: Record<string, number>;
+	error: string | null;
+}
+
+export type BackupFrequency = 'off' | 'daily' | 'weekly';
+
+/** Machine-local backup settings. Mirrors `BackupSettingsOut`. */
+export interface BackupSettings {
+	folder: string;
+	default_folder: string;
+	frequency: BackupFrequency;
+	keep: number;
+	last_auto_at: string | null;
+}
+
+export interface BackupState {
+	settings: BackupSettings;
+	backups: Backup[];
+}
+
+export interface RestoreResult {
+	restored: Backup;
+	safety_backup: Backup | null;
+}
+
+/** Range for how many automatic backups to keep, mirroring MIN_KEEP/MAX_KEEP in
+ *  backup.py (the server 422s outside it). */
+export const BACKUP_KEEP_MIN = 1;
+export const BACKUP_KEEP_MAX = 50;
+
 /**
  * Accepted range for `ghosted_after_days`, mirroring MIN/MAX_GHOSTED_AFTER_DAYS in
  * contracts.py. These drive the number input's min/max and the friendly
@@ -566,6 +605,33 @@ export const api = {
 		call<Preferences>(fetchFn, base, `/api/preferences`, {
 			method: 'PATCH',
 			body: JSON.stringify(payload)
+		}),
+
+	getBackups: (fetchFn: FetchFn, base: string) => call<BackupState>(fetchFn, base, `/api/backup`),
+
+	setBackupSettings: (
+		fetchFn: FetchFn,
+		base: string,
+		payload: Partial<Pick<BackupSettings, 'folder' | 'frequency' | 'keep'>>
+	) =>
+		call<BackupSettings>(fetchFn, base, `/api/backup/settings`, {
+			method: 'PATCH',
+			body: JSON.stringify(payload)
+		}),
+
+	createBackup: (fetchFn: FetchFn, base: string) =>
+		call<Backup>(fetchFn, base, `/api/backup`, { method: 'POST' }),
+
+	inspectBackup: (fetchFn: FetchFn, base: string, path: string) =>
+		call<Backup>(fetchFn, base, `/api/backup/inspect`, {
+			method: 'POST',
+			body: JSON.stringify({ path })
+		}),
+
+	restoreBackup: (fetchFn: FetchFn, base: string, path: string) =>
+		call<RestoreResult>(fetchFn, base, `/api/backup/restore`, {
+			method: 'POST',
+			body: JSON.stringify({ path })
 		}),
 
 	setFollowup: (fetchFn: FetchFn, base: string, id: number, payload: FollowupPayload) =>

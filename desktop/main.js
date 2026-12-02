@@ -526,6 +526,31 @@ function registerWindowIpc() {
 	ipcMain.on('window:close', (e) => BrowserWindow.fromWebContents(e.sender)?.close());
 }
 
+// Native pickers for Settings -> Backups. They return a path (or null when
+// cancelled); the renderer posts it to a form action and the backend reads or
+// writes that path itself, so a backup never travels through the web server.
+function registerBackupIpc() {
+	ipcMain.handle('backup:pickFolder', async (e, defaultPath) => {
+		const win = BrowserWindow.fromWebContents(e.sender);
+		const result = await dialog.showOpenDialog(win, {
+			title: 'Choose a backup folder',
+			defaultPath: typeof defaultPath === 'string' ? defaultPath : undefined,
+			properties: ['openDirectory', 'createDirectory']
+		});
+		return result.canceled ? null : (result.filePaths[0] ?? null);
+	});
+	ipcMain.handle('backup:pickFile', async (e, defaultPath) => {
+		const win = BrowserWindow.fromWebContents(e.sender);
+		const result = await dialog.showOpenDialog(win, {
+			title: 'Restore from a backup',
+			defaultPath: typeof defaultPath === 'string' ? defaultPath : undefined,
+			properties: ['openFile'],
+			filters: [{ name: 'job-applier backup', extensions: ['zip'] }]
+		});
+		return result.canceled ? null : (result.filePaths[0] ?? null);
+	});
+}
+
 // SIGTERM the sidecar and resolve once it's actually gone (SIGKILL, then give up,
 // after `graceMs`). The updater path awaits this before handing off to the installer:
 // the sidecar's exe lives inside the install directory, and Windows won't let NSIS
@@ -567,6 +592,7 @@ function shutdown() {
 }
 
 registerWindowIpc();
+registerBackupIpc();
 registerUpdaterIpc();
 // Guard the whole boot chain: a rejection here (failed dev-server load, web
 // handler import, etc.) must not surface as an uncaught exception, or the

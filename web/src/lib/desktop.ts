@@ -56,6 +56,11 @@ export interface DesktopBridge {
 		close: () => void;
 	};
 	updater?: DesktopUpdater;
+	/** Native pickers for Settings -> Backups; resolve to a path, or null if cancelled. */
+	backup?: {
+		pickFolder: (defaultPath?: string) => Promise<string | null>;
+		pickFile: (defaultPath?: string) => Promise<string | null>;
+	};
 }
 
 export function desktop(): DesktopBridge | null {

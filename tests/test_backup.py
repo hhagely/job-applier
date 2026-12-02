@@ -1,0 +1,409 @@
+"""Backup / restore: a zip of the DB, resumes and drafts that restores elsewhere.
+
+Each test runs against its own on-disk data dir (backup works on real files: the
+SQLite backup API, the resumes folder, the drafts folder). "Another machine" is a
+second data dir the settings are re-pointed at, which is also an empty one.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import zipfile
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlmodel import Session
+
+from job_applier import __version__, backup, drafts
+from job_applier.ai import tasks as ai_tasks
+from job_applier.config import settings
+from job_applier.models import db
+from job_applier.models.db import (
+    Application,
+    ApplicationStatus,
+    JobPosting,
+    MatchScore,
+    Resume,
+    SearchProfile,
+)
+
+
+def _point_at(root: Path, monkeypatch) -> Path:
+    """Make ``root`` the app's data dir, the way JOB_APPLIER_DATA_DIR does."""
+    db.dispose_engine()
+    monkeypatch.setattr(settings, "data_dir", root)
+    monkeypatch.setattr(settings, "db_path", root / "jobs.db")
+    monkeypatch.setattr(settings, "resumes_dir", root / "resumes")
+    monkeypatch.setattr(settings, "applications_dir", root / "applications")
+    return root
+
+
+@pytest.fixture
+def machine_a(tmp_path, monkeypatch):
+    root = _point_at(tmp_path / "machine-a", monkeypatch)
+    db.create_db_and_tables()
+    yield root
+    db.dispose_engine()
+
+
+def _seed() -> dict:
+    """Two profiles, each with its own status, score, resume and draft."""
+    settings.resumes_dir.mkdir(parents=True, exist_ok=True)
+    out: dict = {}
+    with Session(db.engine()) as s:
+        a = SearchProfile(name="Alice", is_active=True)
+        b = SearchProfile(name="Bob")
+        s.add(a)
+        s.add(b)
+        s.flush()
+        job = JobPosting(
+            source="test",
+            source_id="j-1",
+            url="https://example.com/1",
+            title="Senior Engineer",
+            description="TypeScript.",
+            dedupe_hash="h-1",
+        )
+        s.add(job)
+        s.flush()
+        for profile, status, score in ((a, ApplicationStatus.applied, 88), (b, ApplicationStatus.interested, 61)):
+            pdf = settings.resumes_dir / f"{profile.name.lower()}.pdf"
+            pdf.write_bytes(f"%PDF {profile.name}".encode())
+            resume = Resume(
+                profile_id=profile.id,
+                original_filename=f"{profile.name}.pdf",
+                pdf_path=str(pdf),
+                extracted_text=profile.name,
+            )
+            s.add(resume)
+            s.add(Application(job_id=job.id, profile_id=profile.id, status=status))
+            s.add(MatchScore(job_id=job.id, profile_id=profile.id, score=score))
+            ddir = drafts.draft_dir(job.id, profile_id=profile.id)
+            ddir.mkdir(parents=True, exist_ok=True)
+            (ddir / "resume.md").write_text(f"# {profile.name}\n")
+        s.commit()
+        out = {"job_id": job.id, "a": a.id, "b": b.id}
+    return out
+
+
+def _rows(sql: str) -> list[tuple]:
+    conn = sqlite3.connect(settings.db_path)
+    try:
+        return conn.execute(sql).fetchall()
+    finally:
+        conn.close()
+
+
+def _write_zip(path: Path, entries: dict[str, bytes], manifest: dict | None = None) -> Path:
+    with zipfile.ZipFile(path, "w") as zf:
+        if manifest is not None:
+            zf.writestr(backup.MANIFEST_NAME, json.dumps(manifest))
+        for name, data in entries.items():
+            zf.writestr(name, data)
+    return path
+
+
+def _write_raw(path: Path, data: bytes) -> Path:
+    path.write_bytes(data)
+    return path
+
+
+def _manifest(version: str = __version__) -> dict:
+    return {"format": 1, "app_version": version, "created_at": "2026-01-01T00:00:00+00:00", "kind": "manual"}
+
+
+def _empty_db_bytes(tmp_path: Path) -> bytes:
+    p = tmp_path / "scratch.db"
+    conn = sqlite3.connect(p)
+    conn.execute("CREATE TABLE jobposting (id INTEGER PRIMARY KEY)")
+    conn.commit()
+    conn.close()
+    return p.read_bytes()
+
+
+# ---- round trip ----------------------------------------------------------------
+
+
+def test_round_trip_into_an_empty_data_dir(machine_a, tmp_path, monkeypatch):
+    ids = _seed()
+    info = backup.create_backup()
+    assert Path(info.path).parent == backup.default_folder()
+    assert info.counts["jobs"] == 1
+    assert info.counts["profiles"] == 2
+    assert info.counts["resumes"] == 2
+    assert info.counts["draft_files"] == 2
+
+    machine_b = _point_at(tmp_path / "machine-b", monkeypatch)
+    result = backup.restore_backup(Path(info.path))
+    assert result.safety_backup is None  # nothing here to save
+
+    assert _rows("SELECT name, is_active FROM searchprofile ORDER BY id") == [("Alice", 1), ("Bob", 0)]
+    assert sorted(_rows("SELECT profile_id, status FROM application")) == [
+        (ids["a"], "applied"),
+        (ids["b"], "interested"),
+    ]
+    assert sorted(_rows("SELECT profile_id, score FROM matchscore")) == [(ids["a"], 88), (ids["b"], 61)]
+    # Resume paths now point into this machine's resumes folder, and the files are there.
+    for (pdf_path,) in _rows("SELECT pdf_path FROM resume"):
+        assert Path(pdf_path).parent == machine_b / "resumes"
+        assert Path(pdf_path).read_bytes().startswith(b"%PDF")
+    for pid, name in ((ids["a"], "Alice"), (ids["b"], "Bob")):
+        md = drafts.draft_dir(ids["job_id"], profile_id=pid) / "resume.md"
+        assert md.read_text() == f"# {name}\n"
+    # The restored DB is the one the app now serves.
+    with Session(db.engine()) as s:
+        assert s.get(JobPosting, ids["job_id"]).title == "Senior Engineer"
+
+
+def test_restore_over_existing_data_saves_a_safety_backup_first(machine_a):
+    _seed()
+    info = backup.create_backup()
+    with Session(db.engine()) as s:
+        s.add(
+            JobPosting(
+                source="test", source_id="j-2", url="u", title="Added later", description="", dedupe_hash="h-2"
+            )
+        )
+        s.commit()
+
+    result = backup.restore_backup(Path(info.path))
+
+    assert result.safety_backup is not None
+    assert result.safety_backup.kind == backup.KIND_PRE_RESTORE
+    assert result.safety_backup.counts["jobs"] == 2
+    assert _rows("SELECT COUNT(*) FROM jobposting") == [(1,)]
+    assert not list(settings.data_dir.glob(".restore-*"))
+    assert not list(settings.data_dir.glob(".pre-restore-*"))
+
+
+def test_restore_keeps_this_machines_backup_settings(machine_a, tmp_path, monkeypatch):
+    _seed()
+    backup.update_settings(folder=str(tmp_path / "drive-a"), frequency="weekly", keep=9)
+    info = backup.create_backup()
+
+    _point_at(tmp_path / "machine-b", monkeypatch)
+    db.create_db_and_tables()
+    backup.update_settings(folder=str(tmp_path / "drive-b"))
+    backup.restore_backup(Path(info.path))
+
+    cfg = backup.read_settings()
+    assert cfg.folder == str(tmp_path / "drive-b")
+    assert cfg.frequency == "off"
+    assert cfg.keep == backup.DEFAULT_KEEP
+
+
+def test_restoring_an_older_schema_runs_migrations(machine_a, tmp_path):
+    from test_migrations import _make_legacy_db
+
+    legacy = tmp_path / "legacy.db"
+    _make_legacy_db(legacy)
+    path = _write_zip(
+        tmp_path / "old.zip", {backup.DB_NAME: legacy.read_bytes()}, _manifest("0.1.0")
+    )
+
+    backup.restore_backup(path)
+
+    cols = {row[1] for row in _rows("PRAGMA table_info(jobposting)")}
+    assert {"duplicate_of", "countries"} <= cols
+    with Session(db.engine()) as s:
+        assert s.get(JobPosting, 1) is None  # queries against the migrated schema work
+
+
+def test_backup_while_another_connection_holds_the_write_lock(machine_a, tmp_path):
+    _seed()
+    writer = sqlite3.connect(settings.db_path)
+    try:
+        writer.execute("BEGIN IMMEDIATE")
+        writer.execute("UPDATE jobposting SET title = 'Uncommitted'")
+        info = backup.create_backup()
+    finally:
+        writer.rollback()
+        writer.close()
+    # A consistent snapshot of the committed state, taken without waiting on the lock.
+    out = tmp_path / "snap.db"
+    with zipfile.ZipFile(info.path) as zf:
+        out.write_bytes(zf.read(backup.DB_NAME))
+    conn = sqlite3.connect(out)
+    try:
+        assert conn.execute("SELECT title FROM jobposting").fetchall() == [("Senior Engineer",)]
+    finally:
+        conn.close()
+
+
+# ---- rejections -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "build, message",
+    [
+        (lambda d, db_bytes: _write_raw(d, b"not a zip"), "not a zip"),
+        (lambda d, db_bytes: _write_zip(d, {backup.DB_NAME: db_bytes}), "no manifest"),
+        (lambda d, db_bytes: _write_zip(d, {}, _manifest()), "no database"),
+        (lambda d, db_bytes: _write_zip(d, {backup.DB_NAME: db_bytes}, _manifest("99.0.0")), "newer"),
+        (lambda d, db_bytes: _write_zip(d, {backup.DB_NAME: db_bytes}, {"format": 1}), "app version"),
+        (
+            lambda d, db_bytes: _write_zip(
+                d, {backup.DB_NAME: db_bytes, "../evil.txt": b"x"}, _manifest()
+            ),
+            "unexpected file",
+        ),
+        (
+            lambda d, db_bytes: _write_zip(
+                d, {backup.DB_NAME: db_bytes, "resumes/../../evil.txt": b"x"}, _manifest()
+            ),
+            "unexpected file",
+        ),
+        (
+            lambda d, db_bytes: _write_zip(
+                d, {backup.DB_NAME: db_bytes, "/etc/evil": b"x"}, _manifest()
+            ),
+            "unexpected file",
+        ),
+        (
+            lambda d, db_bytes: _write_zip(d, {backup.DB_NAME: db_bytes, "notes.txt": b"x"}, _manifest()),
+            "unexpected file",
+        ),
+    ],
+    ids=["not-zip", "no-manifest", "no-db", "newer-version", "bad-version", "dotdot", "nested-dotdot", "absolute", "stray-file"],
+)
+def test_restore_refuses_bad_backups_and_leaves_data_alone(machine_a, tmp_path, build, message):
+    _seed()
+    bad = build(tmp_path / "bad.zip", _empty_db_bytes(tmp_path))
+
+    with pytest.raises(backup.BackupError, match=message):
+        backup.restore_backup(bad)
+
+    assert _rows("SELECT COUNT(*) FROM jobposting") == [(1,)]
+    assert not (tmp_path / "evil.txt").exists()
+    assert not list(backup.default_folder().glob("*pre-restore*"))
+
+
+def test_restore_refuses_a_damaged_database(machine_a, tmp_path):
+    _seed()
+    bad = _write_zip(tmp_path / "bad.zip", {backup.DB_NAME: b"garbage" * 100}, _manifest())
+    with pytest.raises(backup.BackupError, match="damaged"):
+        backup.restore_backup(bad)
+    assert _rows("SELECT COUNT(*) FROM jobposting") == [(1,)]
+
+
+def test_restore_refuses_while_another_backup_runs(machine_a):
+    _seed()
+    info = backup.create_backup()
+    backup._lock.acquire()
+    try:
+        with pytest.raises(backup.BackupBusy):
+            backup.restore_backup(Path(info.path))
+        with pytest.raises(backup.BackupBusy):
+            backup.create_backup()
+    finally:
+        backup._lock.release()
+
+
+# ---- settings, listing, automatic -------------------------------------------------
+
+
+def test_settings_validate_folder_and_reset_to_default(machine_a, tmp_path):
+    with pytest.raises(backup.BackupError, match="full folder path"):
+        backup.update_settings(folder="relative/dir")
+    blocker = tmp_path / "a-file"
+    blocker.write_text("")
+    with pytest.raises(backup.BackupError, match="Can't write"):
+        backup.update_settings(folder=str(blocker / "sub"))
+    with pytest.raises(backup.BackupError):
+        backup.update_settings(frequency="hourly")
+
+    target = tmp_path / "Google Drive" / "job-applier"
+    assert backup.update_settings(folder=str(target)).folder == str(target)
+    assert target.is_dir()
+    assert backup.update_settings(folder="").folder == str(backup.default_folder())
+
+
+def test_list_backups_newest_first_and_flags_unreadable_files(machine_a):
+    _seed()
+    first = backup.create_backup()
+    second = backup.create_backup(backup.KIND_AUTO)
+    (backup.default_folder() / "job-applier-manual-broken.zip").write_bytes(b"nope")
+    (backup.default_folder() / "unrelated.zip").write_bytes(b"nope")
+
+    listed = backup.list_backups()
+    names = [b.filename for b in listed]
+    assert "unrelated.zip" not in names
+    assert names.index(Path(second.path).name) < names.index(Path(first.path).name)
+    broken = next(b for b in listed if b.filename == "job-applier-manual-broken.zip")
+    assert broken.error
+
+
+def test_prune_keeps_newest_autos_and_never_touches_manual(tmp_path):
+    for i in range(5):
+        (tmp_path / f"job-applier-auto-2026010{i}-000000.zip").write_bytes(b"")
+    (tmp_path / "job-applier-manual-20250101-000000.zip").write_bytes(b"")
+    (tmp_path / "job-applier-pre-restore-20250101-000000.zip").write_bytes(b"")
+
+    backup.prune_auto_backups(tmp_path, keep=2)
+
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "job-applier-auto-20260103-000000.zip",
+        "job-applier-auto-20260104-000000.zip",
+        "job-applier-manual-20250101-000000.zip",
+        "job-applier-pre-restore-20250101-000000.zip",
+    ]
+
+
+def test_auto_backup_runs_only_when_due(machine_a):
+    _seed()
+    assert backup.maybe_auto_backup() is None  # off by default
+
+    backup.update_settings(frequency="daily", keep=1)
+    first = backup.maybe_auto_backup()
+    assert first is not None and first.kind == backup.KIND_AUTO
+    assert backup.read_settings().last_auto_at
+    assert backup.maybe_auto_backup() is None  # not due again for a day
+
+
+# ---- API -----------------------------------------------------------------------------
+
+
+@pytest.fixture
+def client(machine_a):
+    with TestClient(__import__("job_applier.api.app", fromlist=["app"]).app) as c:
+        yield c
+
+
+def test_api_backup_inspect_restore(client, machine_a):
+    _seed()
+    made = client.post("/api/backup")
+    assert made.status_code == 200
+    path = made.json()["path"]
+
+    state = client.get("/api/backup").json()
+    assert state["settings"]["frequency"] == "off"
+    assert [b["path"] for b in state["backups"]] == [path]
+
+    assert client.post("/api/backup/inspect", json={"path": path}).json()["counts"]["jobs"] == 1
+    bad = client.post("/api/backup/inspect", json={"path": str(machine_a / "nope.zip")})
+    assert bad.status_code == 422
+
+    restored = client.post("/api/backup/restore", json={"path": path})
+    assert restored.status_code == 200
+    assert restored.json()["safety_backup"]["kind"] == "pre-restore"
+    # The app keeps working against the swapped-in database.
+    assert client.get("/api/backup").status_code == 200
+
+
+def test_api_settings_bounds(client, tmp_path):
+    assert client.patch("/api/backup/settings", json={"keep": 0}).status_code == 422
+    assert client.patch("/api/backup/settings", json={"frequency": "hourly"}).status_code == 422
+    assert client.patch("/api/backup/settings", json={"folder": "relative"}).status_code == 422
+    ok = client.patch("/api/backup/settings", json={"frequency": "weekly", "keep": 3})
+    assert ok.json()["frequency"] == "weekly" and ok.json()["keep"] == 3
+
+
+def test_api_restore_refused_while_a_task_runs(client, monkeypatch):
+    _seed()
+    path = client.post("/api/backup").json()["path"]
+    monkeypatch.setattr(ai_tasks, "active_snapshots", lambda: [{"kind": "ingest"}])
+    res = client.post("/api/backup/restore", json={"path": path})
+    assert res.status_code == 409
+    assert "ingest" in res.json()["detail"]

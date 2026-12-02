@@ -8,8 +8,9 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import OperationalError
 from sqlmodel import Session, select
 
-from job_applier import __version__, profiles, services
+from job_applier import __version__, backup, profiles, services
 from job_applier.ai import tasks as ai_tasks
+from job_applier.api import backup as backup_router
 from job_applier.api import blacklist as blacklist_router
 from job_applier.api import drafts as drafts_router
 from job_applier.api import preferences as preferences_router
@@ -70,6 +71,9 @@ async def _lifespan(_app: FastAPI):
     # aggregators (no Greenhouse/Lever/Oracle/...). Idempotent + per-source, so
     # it's a no-op on an already-populated DB and cheap to run every boot.
     seed_if_empty()
+    # Off by default; when the user turned it on and one is due, write it on a
+    # background thread so launch isn't held up by zipping the data.
+    backup.start_auto_backup_thread()
     yield
     # Tear the background worker down on shutdown (e.g. Electron closing the app),
     # cancelling any queued task instead of leaking the thread / subprocess.
@@ -127,6 +131,7 @@ app.include_router(blacklist_router.router)
 app.include_router(watchlist_router.router)
 app.include_router(preferences_router.router)
 app.include_router(scrape_router.router)
+app.include_router(backup_router.router)
 
 
 @app.get("/api/jobs", response_model=list[JobOut])
