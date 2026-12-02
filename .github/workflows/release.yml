@@ -47,10 +47,14 @@ jobs:
       # Pinned to v7 deliberately: setup-uv stopped publishing floating major
       # tags at v8, so @v8/@v9 don't resolve -- those require an exact version
       # (e.g. @v9.0.0), which then never picks up patches on its own.
+      # Restore only: a tag can read caches from its own ref or main, so one saved
+      # here would never be seen by a later release. Linux restores the one
+      # ci.yml saves on main; macOS and Windows have none there and install cold.
       - name: Install uv
         uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
+          save-cache: false
 
       - name: Set up Python
         run: uv python install 3.12
@@ -59,14 +63,16 @@ jobs:
       # Node the runner uses to execute the actions above (that one is baked into
       # each action's action.yml -- GitHub only offers node20 or node24 there,
       # never node22). 22 matches local dev and every dep's engines field.
+      # No npm cache: setup-node can't restore without also saving, and a cache
+      # saved under this tag would never be read by a later release. `npm ci`
+      # costs a minute or two per job, which isn't worth warming one on main.
+      # package-manager-cache: false keeps a future root package.json with a
+      # packageManager field from turning it back on.
       - name: Set up Node
         uses: actions/setup-node@v7
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: |
-            web/package-lock.json
-            desktop/package-lock.json
+          package-manager-cache: false
 
       # --dev installs PyInstaller (the sidecar freezer) alongside the runtime deps.
       - name: Install Python deps
