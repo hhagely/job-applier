@@ -160,6 +160,11 @@ async function startWebServer(webPort, apiBase) {
 	process.env.JOB_APPLIER_API_BASE = apiBase;
 	process.env.ORIGIN = `http://127.0.0.1:${webPort}`;
 	process.env.PORT = String(webPort);
+	// adapter-node rejects request bodies over 512K by default, which 413s any
+	// resume PDF bigger than that before the upload action runs. Keep this above
+	// `max_resume_bytes` in config.py (10 MiB) plus room for multipart overhead,
+	// so the backend's own size check is the one that speaks.
+	process.env.BODY_SIZE_LIMIT ||= '12M';
 
 	const handlerPath = isDev
 		? path.join(repoRoot, 'web', 'build', 'handler.js')
