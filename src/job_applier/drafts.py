@@ -254,6 +254,37 @@ def save_markdown(
     return get_status(job_id, profile_id=profile_id)
 
 
+def clean_draft_tree(root: Path) -> int:
+    """Run ``_clean_draft`` over every draft markdown file under ``root`` (an
+    applications dir), for drafts that arrive without going through
+    ``save_markdown``: a restored backup is a file someone could have edited.
+
+    A file that needed cleaning is rewritten, and its PDF is deleted, since that
+    PDF was printed from the unclean text; the user re-renders it from the
+    cleaned markdown. Returns how many files changed. An unreadable file (not
+    UTF-8) is removed with its PDF rather than kept unchecked.
+    """
+    changed = 0
+    for md_name, pdf_name in _FILES.values():
+        for md_path in root.rglob(md_name):
+            if md_path.is_symlink() or not md_path.is_file():
+                continue
+            try:
+                original = md_path.read_text(encoding="utf-8")
+            except UnicodeDecodeError:
+                log.warning("removing undecodable draft %s", md_path)
+                md_path.unlink()
+                (md_path.parent / pdf_name).unlink(missing_ok=True)
+                changed += 1
+                continue
+            cleaned = _clean_draft(original)
+            if cleaned != original:
+                md_path.write_text(cleaned, encoding="utf-8")
+                (md_path.parent / pdf_name).unlink(missing_ok=True)
+                changed += 1
+    return changed
+
+
 def render_pdf(job_id: int, kind: DraftKind, pdf_bytes: bytes, *, profile_id: int) -> None:
     """Persist caller-produced PDF bytes for a draft kind."""
     d = draft_dir(job_id, profile_id=profile_id)

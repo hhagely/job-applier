@@ -29,6 +29,7 @@ from job_applier.backup._core import (
 )
 from job_applier.backup.archive import ZIP_READ_ERRORS, create_backup_locked, inspect_backup, validate_zip
 from job_applier.backup.settings import read_machine_local, write_values
+from job_applier import drafts
 from job_applier.config import settings
 from job_applier.models.db import JobPosting, Resume
 
@@ -42,7 +43,9 @@ class RestoreResult:
 def restore_backup(path: Path) -> RestoreResult:
     """Replace the current data with the backup at ``path``.
 
-    Order: validate and extract into a staging dir next to the data, save a
+    Order: validate and extract into a staging dir next to the data, clean the
+    staged drafts as ``drafts.save_markdown`` would (see
+    ``drafts.clean_draft_tree``), save a
     ``pre-restore`` backup of the current data, then close the DB engine and swap
     the DB, resumes and drafts in. A failure during the swap puts the old files
     back. Afterwards the schema is migrated forward and the startup fix-ups run,
@@ -65,6 +68,9 @@ def restore_backup(path: Path) -> RestoreResult:
             staged_db = staging / DB_NAME
             _check_db(staged_db)
             _rewrite_resume_paths(staged_db)
+            # Drafts get sent to employers; one from a backup skipped the
+            # save_markdown choke point, so it goes through the same cleaning.
+            drafts.clean_draft_tree(staging / "applications")
             local = read_machine_local()
             safety = (
                 create_backup_locked(KIND_PRE_RESTORE, None) if settings.db_path.exists() else None
