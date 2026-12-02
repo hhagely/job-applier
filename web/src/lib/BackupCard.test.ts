@@ -141,6 +141,44 @@ describe('BackupCard', () => {
 		expect(screen.queryByRole('status')).not.toBeInTheDocument();
 	});
 
+	it('a file picked in the desktop app is checked before anything is restored', async () => {
+		const requestSubmit = vi
+			.spyOn(HTMLFormElement.prototype, 'requestSubmit')
+			.mockImplementation(() => {});
+		const pickFile = vi.fn().mockResolvedValue('/Volumes/USB/job-applier-manual-1.zip');
+		(window as unknown as { desktop: unknown }).desktop = {
+			isElectron: true,
+			backup: { pickFolder: vi.fn(), pickFile }
+		};
+		render(BackupCard, { props: { backups: state([]), form: null } });
+
+		await fireEvent.click(await screen.findByRole('button', { name: 'Restore from a file…' }));
+
+		// Opens in the backup folder, then submits the path to the inspect step.
+		expect(pickFile).toHaveBeenCalledWith('/drive');
+		await vi.waitFor(() => expect(requestSubmit).toHaveBeenCalledTimes(1));
+		const form = requestSubmit.mock.contexts[0] as HTMLFormElement;
+		expect(form.getAttribute('action')).toBe('?/inspectBackup');
+		expect(new FormData(form).get('path')).toBe('/Volumes/USB/job-applier-manual-1.zip');
+	});
+
+	it('cancelling the desktop file picker submits nothing', async () => {
+		const requestSubmit = vi
+			.spyOn(HTMLFormElement.prototype, 'requestSubmit')
+			.mockImplementation(() => {});
+		(window as unknown as { desktop: unknown }).desktop = {
+			isElectron: true,
+			backup: { pickFolder: vi.fn(), pickFile: vi.fn().mockResolvedValue(null) }
+		};
+		render(BackupCard, { props: { backups: state([]), form: null } });
+
+		await fireEvent.click(await screen.findByRole('button', { name: 'Restore from a file…' }));
+		await tick();
+
+		expect(requestSubmit).not.toHaveBeenCalled();
+		expect(screen.getByLabelText('Backup file to restore')).toHaveValue('');
+	});
+
 	it('says so when the backup state could not be read', () => {
 		render(BackupCard, { props: { backups: null, form: null } });
 		expect(screen.getByText(/Couldn't read the backup settings/)).toBeInTheDocument();
