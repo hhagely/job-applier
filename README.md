@@ -233,6 +233,24 @@ postings too, so it's the fastest way back to a job you remember seeing.
 | `?` | Show the in-app shortcut sheet |
 | `Esc` | Close any overlay |
 
+### Backing up your data
+
+**Settings → Backups** saves everything (jobs, statuses, scores, resumes, and
+drafts for every profile) into a single `.zip`. **Back up now** writes one on demand;
+**Back up automatically** writes one daily or weekly, checked when the app starts,
+and keeps the newest few.
+
+To keep copies off this computer, set the backup folder to a folder your Google
+Drive, iCloud Drive, or Dropbox app syncs. The sync app uploads each finished
+backup; job-applier never signs in to anything. Don't move the app's own data
+folder into a synced folder: sync tools can corrupt a live database.
+
+To move to another computer (or recover after a reinstall), install the app there,
+point **Settings → Backups** at the same synced folder (or pick the `.zip` with
+**Restore from a file…**), and restore. Restoring replaces that computer's data, so
+it first saves a `pre-restore` backup of what was there. A backup restores into the
+same or a newer version of the app, not an older one.
+
 ## Architecture
 
 ```
@@ -321,6 +339,8 @@ src/job_applier/
   services.py  # Shared queries/mutations (queue, scores, statuses, search) for routes + AI
   blacklist.py / watchlist.py / preferences.py  # Company blacklist, hand-added boards, per-profile settings
   drafts.py    # Tailored resume / cover-letter markdown + PDF persistence (rendering in pdf.py)
+  backup/      # Backup / restore zips of the DB + resumes + drafts (Settings → Backups)
+  startup.py   # Data-dir prep shared by app launch and restore (migrations, seeding)
   resume_io.py # PDF → text extraction + on-disk storage
   cli.py       # `job-applier` typer CLI
   config.py    # Settings (paths, ports, DB location)
@@ -332,6 +352,7 @@ web/           # SvelteKit app
   src/routes/search/+page.{svelte,server.ts}           # search profile editor (review /suggest-roles draft) + company black/whitelist
   src/routes/followups/+page.{svelte,server.ts}        # applied jobs past their follow-up date
   src/routes/resume/+page.{svelte,server.ts}           # resume upload + view
+  src/routes/settings/+page.{svelte,server.ts}         # AI provider, preferences, backups (lib/BackupCard.svelte)
 .claude/commands/    # legacy Claude-Code slash commands (mirror src/job_applier/ai/prompts/)
   match-pending.md   # score the pending queue against the active resume
   draft.md           # /draft <job-id>...  tailored resume + cover letter
