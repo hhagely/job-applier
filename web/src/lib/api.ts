@@ -98,7 +98,9 @@ export interface Backup {
 	error: string | null;
 }
 
-export type BackupFrequency = 'off' | 'daily' | 'weekly';
+/** Automatic backup schedules; mirrors BACKUP_FREQUENCIES in contracts.py. */
+export const BACKUP_FREQUENCIES = ['off', 'daily', 'weekly'] as const;
+export type BackupFrequency = (typeof BACKUP_FREQUENCIES)[number];
 
 /** Machine-local backup settings. Mirrors `BackupSettingsOut`. */
 export interface BackupSettings {
@@ -119,8 +121,8 @@ export interface RestoreResult {
 	safety_backup: Backup | null;
 }
 
-/** Range for how many automatic backups to keep, mirroring MIN_KEEP/MAX_KEEP in
- *  backup.py (the server 422s outside it). */
+/** Range for how many automatic backups to keep, mirroring MIN/MAX_BACKUP_KEEP in
+ *  contracts.py (the server 422s outside it). */
 export const BACKUP_KEEP_MIN = 1;
 export const BACKUP_KEEP_MAX = 50;
 

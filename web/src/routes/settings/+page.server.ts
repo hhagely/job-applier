@@ -1,5 +1,6 @@
 import {
 	api,
+	BACKUP_FREQUENCIES,
 	BACKUP_KEEP_MAX,
 	BACKUP_KEEP_MIN,
 	errorReason,
@@ -38,8 +39,6 @@ export const load: PageServerLoad = async ({ fetch }) => {
 	}
 	return { ai, prefs, version, backups };
 };
-
-const FREQUENCIES: BackupFrequency[] = ['off', 'daily', 'weekly'];
 
 /** The backup file path posted by a form, or null when it's missing. */
 function postedPath(form: FormData): string | null {
@@ -114,7 +113,7 @@ export const actions: Actions = {
 				backupError: `Keep between ${BACKUP_KEEP_MIN} and ${BACKUP_KEEP_MAX} automatic backups.`
 			});
 		}
-		if (!FREQUENCIES.includes(frequency)) {
+		if (!BACKUP_FREQUENCIES.includes(frequency)) {
 			return fail(400, { backupError: 'Pick how often to back up automatically.' });
 		}
 		try {

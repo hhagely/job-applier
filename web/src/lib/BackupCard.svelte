@@ -5,6 +5,7 @@
 	import { enhance } from '$app/forms';
 	import { onMount } from 'svelte';
 	import {
+		BACKUP_FREQUENCIES,
 		BACKUP_KEEP_MAX,
 		BACKUP_KEEP_MIN,
 		type Backup,
@@ -22,11 +23,11 @@
 		form: { backupError?: string; backupMessage?: string; restoreCandidate?: Backup } | null;
 	} = $props();
 
-	const FREQUENCIES: { key: BackupFrequency; label: string }[] = [
-		{ key: 'off', label: 'Off' },
-		{ key: 'daily', label: 'Daily' },
-		{ key: 'weekly', label: 'Weekly' }
-	];
+	const FREQUENCY_LABEL: Record<BackupFrequency, string> = {
+		off: 'Off',
+		daily: 'Daily',
+		weekly: 'Weekly'
+	};
 	const KIND_LABEL: Record<Backup['kind'], string> = {
 		manual: 'Manual',
 		auto: 'Automatic',
@@ -132,8 +133,8 @@
 					</div>
 					<div class="auto-ctl">
 						<select class="input" name="frequency" value={backups.settings.frequency} aria-label="Backup frequency">
-							{#each FREQUENCIES as f (f.key)}
-								<option value={f.key}>{f.label}</option>
+							{#each BACKUP_FREQUENCIES as f (f)}
+								<option value={f}>{FREQUENCY_LABEL[f]}</option>
 							{/each}
 						</select>
 						<span class="unit">keep</span>
@@ -238,7 +239,10 @@
 	use:enhance={() => {
 		return async ({ update }) => {
 			await update();
+			// Done either way: clear the candidate so the dialog doesn't reopen
+			// over the result (a second confirm would restore it again).
 			restoring = false;
+			pending = null;
 		};
 	}}
 >
