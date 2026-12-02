@@ -10,14 +10,16 @@ from __future__ import annotations
 import json
 import sqlite3
 import zipfile
+import zlib
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session
 
-from job_applier import __version__, backup, drafts
+from job_applier import __version__, backup, contracts, drafts, startup
 from job_applier.ai import tasks as ai_tasks
+from job_applier.backup import _core, archive, restore
 from job_applier.config import settings
 from job_applier.models import db
 from job_applier.models.db import (
@@ -191,7 +193,7 @@ def test_restore_keeps_this_machines_backup_settings(machine_a, tmp_path, monkey
     cfg = backup.read_settings()
     assert cfg.folder == str(tmp_path / "drive-b")
     assert cfg.frequency == "off"
-    assert cfg.keep == backup.DEFAULT_KEEP
+    assert cfg.keep == contracts.DEFAULT_BACKUP_KEEP
 
 
 def test_restoring_an_older_schema_runs_migrations(machine_a, tmp_path):
@@ -291,14 +293,14 @@ def test_restore_refuses_a_damaged_database(machine_a, tmp_path):
 def test_restore_refuses_while_another_backup_runs(machine_a):
     _seed()
     info = backup.create_backup()
-    backup._lock.acquire()
+    _core._lock.acquire()
     try:
         with pytest.raises(backup.BackupBusy):
             backup.restore_backup(Path(info.path))
         with pytest.raises(backup.BackupBusy):
             backup.create_backup()
     finally:
-        backup._lock.release()
+        _core._lock.release()
 
 
 # ---- settings, listing, automatic -------------------------------------------------
@@ -403,7 +405,135 @@ def test_api_settings_bounds(client, tmp_path):
 def test_api_restore_refused_while_a_task_runs(client, monkeypatch):
     _seed()
     path = client.post("/api/backup").json()["path"]
-    monkeypatch.setattr(ai_tasks, "active_snapshots", lambda: [{"kind": "ingest"}])
+    running = ai_tasks.TaskState(id="t-1", kind="ingest", total=1)
+    monkeypatch.setitem(ai_tasks._tasks, running.id, running)
     res = client.post("/api/backup/restore", json={"path": path})
     assert res.status_code == 409
     assert "ingest" in res.json()["detail"]
+
+
+def test_api_backup_errors_map_to_409_and_422(client, machine_a):
+    _seed()
+    path = client.post("/api/backup").json()["path"]
+    _core._lock.acquire()
+    try:
+        assert client.post("/api/backup").status_code == 409
+        assert client.post("/api/backup/restore", json={"path": path}).status_code == 409
+    finally:
+        _core._lock.release()
+    missing = client.post("/api/backup/restore", json={"path": str(machine_a / "nope.zip")})
+    assert missing.status_code == 422
+
+
+# ---- the task gate -----------------------------------------------------------------
+
+
+def test_no_task_can_start_while_a_restore_holds_the_runner():
+    with ai_tasks.exclusive("restore"):
+        with pytest.raises(ai_tasks.TasksBlocked, match="restore"):
+            ai_tasks.start_task("ingest", 1, lambda state: None)
+        with pytest.raises(ai_tasks.TasksBlocked):
+            with ai_tasks.exclusive("restore"):
+                pass
+    # Released afterwards.
+    with ai_tasks.exclusive("restore"):
+        pass
+
+
+def test_exclusive_refuses_while_a_task_is_running(monkeypatch):
+    running = ai_tasks.TaskState(id="t-2", kind="score_pending", total=3)
+    monkeypatch.setitem(ai_tasks._tasks, running.id, running)
+    with pytest.raises(ai_tasks.TasksBusy) as err:
+        with ai_tasks.exclusive("restore"):
+            pass
+    assert err.value.kind == "score_pending"
+
+
+# ---- failure paths -------------------------------------------------------------------
+
+
+def test_a_failed_swap_puts_the_original_data_back(machine_a, monkeypatch):
+    ids = _seed()
+    info = backup.create_backup()
+    with Session(db.engine()) as s:
+        s.add(JobPosting(source="t", source_id="j-2", url="u", title="Later", description="", dedupe_hash="h-2"))
+        s.commit()
+    db.dispose_engine()
+
+    real_move = restore.shutil.move
+
+    def failing_move(src, dst):
+        # Fail once the originals are aside and the staged drafts are going in.
+        if str(dst) == str(settings.applications_dir) and ".restore-" in str(src):
+            raise OSError(28, "No space left on device")
+        return real_move(src, dst)
+
+    monkeypatch.setattr(restore.shutil, "move", failing_move)
+    with pytest.raises(backup.BackupError, match="left as it was"):
+        backup.restore_backup(Path(info.path))
+
+    assert _rows("SELECT COUNT(*) FROM jobposting") == [(2,)]
+    assert (drafts.draft_dir(ids["job_id"], profile_id=ids["a"]) / "resume.md").read_text() == "# Alice\n"
+    assert len(list(settings.resumes_dir.glob("*.pdf"))) == 2
+    assert not list(settings.data_dir.glob(".pre-restore-*"))
+    assert not list(settings.data_dir.glob(".restore-*"))
+
+
+def test_a_failed_upgrade_after_the_swap_names_the_safety_backup(machine_a, monkeypatch):
+    _seed()
+    info = backup.create_backup()
+
+    def broken():
+        raise RuntimeError("migration exploded")
+
+    monkeypatch.setattr(startup, "prepare_data", broken)
+    with pytest.raises(backup.BackupError, match="pre-restore") as err:
+        backup.restore_backup(Path(info.path))
+    assert "migration exploded" in str(err.value)
+
+
+def test_backup_with_no_database_yet(tmp_path, monkeypatch):
+    _point_at(tmp_path / "fresh", monkeypatch)
+    with pytest.raises(backup.BackupError, match="no database"):
+        backup.create_backup(folder=tmp_path / "out")
+
+
+@pytest.mark.parametrize(
+    "error, message",
+    [
+        (OSError(28, "No space left on device"), "Couldn't write"),
+        (sqlite3.OperationalError("database or disk is full"), "Couldn't snapshot"),
+    ],
+    ids=["os-error", "sqlite-error"],
+)
+def test_a_failed_backup_leaves_no_partial_files(machine_a, monkeypatch, error, message):
+    _seed()
+
+    def fail(*_args, **_kwargs):
+        raise error
+
+    target = "_zip_dir" if isinstance(error, OSError) else "_snapshot_db"
+    monkeypatch.setattr(archive, target, fail)
+    with pytest.raises(backup.BackupError, match=message):
+        backup.create_backup()
+    leftovers = [p.name for p in backup.default_folder().iterdir()]
+    assert leftovers == []
+
+
+@pytest.mark.parametrize(
+    "error",
+    [RuntimeError("encrypted"), NotImplementedError("compression"), zlib.error("bad data"), EOFError()],
+    ids=["encrypted", "compression", "zlib", "eof"],
+)
+def test_an_unreadable_zip_is_listed_with_an_error_not_a_crash(machine_a, monkeypatch, error):
+    _seed()
+    info = backup.create_backup()
+
+    def fail(*_args, **_kwargs):
+        raise error
+
+    monkeypatch.setattr(zipfile.ZipFile, "read", fail)
+    listed = backup.list_backups()
+    assert [b.error for b in listed] == ["That file isn't a readable job-applier backup."]
+    with pytest.raises(backup.BackupError, match="readable"):
+        backup.restore_backup(Path(info.path))

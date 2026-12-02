@@ -71,6 +71,34 @@ MIN_GHOSTED_AFTER_DAYS = 7
 MAX_GHOSTED_AFTER_DAYS = 365
 
 
+# ---- AppSetting keys for backups (see ``job_applier.backup``) ---------------
+#
+# Install-wide, not per profile: they describe this machine (a folder path from
+# another computer means nothing here), which is also why a restore carries the
+# current values over instead of taking the backup's.
+
+BACKUP_DIR_KEY = "backup_dir"
+BACKUP_FREQUENCY_KEY = "backup_frequency"
+BACKUP_KEEP_KEY = "backup_keep"
+LAST_AUTO_BACKUP_KEY = "backup_last_auto_at"
+BACKUP_MACHINE_LOCAL_KEYS = (
+    BACKUP_DIR_KEY,
+    BACKUP_FREQUENCY_KEY,
+    BACKUP_KEEP_KEY,
+    LAST_AUTO_BACKUP_KEY,
+)
+
+#: How often to back up automatically (checked at app launch). Mirrored by
+#: ``BACKUP_FREQUENCIES`` in web/src/lib/api.ts.
+BACKUP_FREQUENCIES = ("off", "daily", "weekly")
+DEFAULT_BACKUP_FREQUENCY = "off"
+
+#: How many automatic backups to keep. Manual and pre-restore ones are never pruned.
+DEFAULT_BACKUP_KEEP = 5
+MIN_BACKUP_KEEP = 1
+MAX_BACKUP_KEEP = 50
+
+
 def profile_pref_prefix(profile_id: int) -> str:
     """Key prefix shared by every one of ``profile_id``'s preferences."""
     return f"pref:{profile_id}:"

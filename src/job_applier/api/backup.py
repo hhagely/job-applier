@@ -72,16 +72,17 @@ def inspect_backup(body: BackupPathIn) -> BackupOut:
 @router.post("/api/backup/restore", response_model=RestoreOut)
 def restore_backup(body: BackupPathIn) -> RestoreOut:
     """Replace all data with the backup at ``path`` (a pre-restore backup of the
-    current data is saved first). Refused while any background task runs: a
-    scrape or scoring run would keep writing into the database being replaced."""
-    running = ai_tasks.active_snapshots()
-    if running:
+    current data is saved first). Refused while any background task runs, and no
+    task can start until it's done: a scrape or scoring run would keep writing
+    into the database being replaced."""
+    try:
+        with ai_tasks.exclusive("restore"):
+            result = backup.restore_backup(Path(body.path))
+    except ai_tasks.TasksBusy as exc:
         raise HTTPException(
             status_code=409,
-            detail=f"Wait for the running {running[0]['kind']} task to finish, then restore.",
-        )
-    try:
-        result = backup.restore_backup(Path(body.path))
+            detail=f"Wait for the running {exc.kind} task to finish, then restore.",
+        ) from exc
     except backup.BackupError as exc:
         raise _error(exc) from exc
     return RestoreOut(

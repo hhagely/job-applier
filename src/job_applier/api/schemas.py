@@ -4,8 +4,12 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
-from job_applier.backup import MAX_KEEP, MIN_KEEP
-from job_applier.contracts import MAX_GHOSTED_AFTER_DAYS, MIN_GHOSTED_AFTER_DAYS
+from job_applier.contracts import (
+    MAX_BACKUP_KEEP,
+    MAX_GHOSTED_AFTER_DAYS,
+    MIN_BACKUP_KEEP,
+    MIN_GHOSTED_AFTER_DAYS,
+)
 from job_applier.countries import MAX_HYBRID_CITIES
 from job_applier.models.db import ApplicationStatus, FilterStatus
 
@@ -431,6 +435,7 @@ class BackupOut(BaseModel):
     error: Optional[str] = None
 
 
+# Pydantic needs the literal values; keep in step with contracts.BACKUP_FREQUENCIES.
 BackupFrequency = Literal["off", "daily", "weekly"]
 
 
@@ -453,7 +458,7 @@ class BackupSettingsUpdate(BaseModel):
 
     folder: Optional[str] = None
     frequency: Optional[BackupFrequency] = None
-    keep: Optional[int] = Field(default=None, ge=MIN_KEEP, le=MAX_KEEP)
+    keep: Optional[int] = Field(default=None, ge=MIN_BACKUP_KEEP, le=MAX_BACKUP_KEEP)
 
 
 class BackupPathIn(BaseModel):
