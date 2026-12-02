@@ -20,7 +20,10 @@ class Settings(BaseSettings):
     db_path: Path | None = None
     resumes_dir: Path | None = None
     applications_dir: Path | None = None
-    max_resume_bytes: int = 10 * 1024 * 1024  # 10 MiB
+    # 10 MiB. The desktop app's web server rejects bodies over BODY_SIZE_LIMIT
+    # (12M, set in desktop/main.js) before the upload reaches us: raise that too
+    # if this goes up, leaving room for multipart overhead.
+    max_resume_bytes: int = 10 * 1024 * 1024
 
     api_host: str = "127.0.0.1"
     api_port: int = 8000

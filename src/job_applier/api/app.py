@@ -8,8 +8,9 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import OperationalError
 from sqlmodel import Session, select
 
-from job_applier import __version__, profiles, services
+from job_applier import __version__, backup, profiles, services, startup
 from job_applier.ai import tasks as ai_tasks
+from job_applier.api import backup as backup_router
 from job_applier.api import blacklist as blacklist_router
 from job_applier.api import drafts as drafts_router
 from job_applier.api import preferences as preferences_router
@@ -51,25 +52,16 @@ from job_applier.models.db import (
     FilterStatus,
     JobPosting,
     MatchScoreHistory,
-    create_db_and_tables,
     get_session,
 )
-from job_applier.sources.refresh import seed_if_empty
 from job_applier.updates import check_for_update
 
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
-    create_db_and_tables()
-    # Drafts became per-profile; existing ones belong to the profile that owned
-    # them (the migrated Default). Filesystem, so not in create_db_and_tables.
-    profiles.adopt_legacy_drafts()
-    # Seed the per-company source slugs on first boot. The desktop app and
-    # `make api` only ever run the server (never `job-applier init`), so without
-    # this a fresh DB — e.g. the packaged app's userData dir — starts with an
-    # empty SourceSlug table and ingest silently runs only the config-free
-    # aggregators (no Greenhouse/Lever/Oracle/...). Idempotent + per-source, so
-    # it's a no-op on an already-populated DB and cheap to run every boot.
-    seed_if_empty()
+    startup.prepare_data()
+    # Off by default; when the user turned it on and one is due, write it on a
+    # background thread so launch isn't held up by zipping the data.
+    backup.start_auto_backup_thread()
     yield
     # Tear the background worker down on shutdown (e.g. Electron closing the app),
     # cancelling any queued task instead of leaking the thread / subprocess.
@@ -89,6 +81,21 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+@app.exception_handler(backup.BackupError)
+async def _backup_error(_request: Request, exc: backup.BackupError):
+    """Backup failures carry a message for the user: busy is a 409 (try again
+    shortly), anything else a 422 (this file / folder won't do)."""
+    status = 409 if isinstance(exc, backup.BackupBusy) else 422
+    return JSONResponse(status_code=status, content={"detail": str(exc)})
+
+
+@app.exception_handler(ai_tasks.TasksBlocked)
+async def _tasks_blocked(_request: Request, exc: ai_tasks.TasksBlocked):
+    """A task was started while a restore holds the runner (``tasks.exclusive``):
+    the restore is about to replace the database the task would write to."""
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
+
 
 @app.exception_handler(OperationalError)
 async def _database_locked(_request: Request, exc: OperationalError):
@@ -127,6 +134,7 @@ app.include_router(blacklist_router.router)
 app.include_router(watchlist_router.router)
 app.include_router(preferences_router.router)
 app.include_router(scrape_router.router)
+app.include_router(backup_router.router)
 
 
 @app.get("/api/jobs", response_model=list[JobOut])

@@ -15,6 +15,11 @@ contextBridge.exposeInMainWorld('desktop', {
 		maximize: () => ipcRenderer.send('window:maximize'),
 		close: () => ipcRenderer.send('window:close')
 	},
+	// Native pickers for Settings -> Backups; each resolves to a path or null.
+	backup: {
+		pickFolder: (defaultPath) => ipcRenderer.invoke('backup:pickFolder', defaultPath),
+		pickFile: (defaultPath) => ipcRenderer.invoke('backup:pickFile', defaultPath)
+	},
 	// Auto-update bridge (electron-updater lives in the main process). `onEvent`
 	// streams typed events (checking/available/not-available/progress/downloaded/
 	// error) and returns an unsubscribe fn; `getState` pulls the last event for a

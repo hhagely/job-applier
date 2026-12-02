@@ -412,6 +412,16 @@ def engine():
     return _engine
 
 
+def dispose_engine() -> None:
+    """Close every pooled connection and forget the engine, so the next
+    ``engine()`` opens whatever file is at ``settings.db_path`` now. Restore
+    calls this before swapping the database file."""
+    global _engine
+    if _engine is not None:
+        _engine.dispose()
+    _engine = None
+
+
 def create_db_and_tables() -> None:
     SQLModel.metadata.create_all(engine())
     from job_applier.models import migrations  # imports this module

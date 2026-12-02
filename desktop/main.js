@@ -160,6 +160,11 @@ async function startWebServer(webPort, apiBase) {
 	process.env.JOB_APPLIER_API_BASE = apiBase;
 	process.env.ORIGIN = `http://127.0.0.1:${webPort}`;
 	process.env.PORT = String(webPort);
+	// adapter-node rejects request bodies over 512K by default, which 413s any
+	// resume PDF bigger than that before the upload action runs. Keep this above
+	// `max_resume_bytes` in config.py (10 MiB) plus room for multipart overhead,
+	// so the backend's own size check is the one that speaks.
+	process.env.BODY_SIZE_LIMIT ||= '12M';
 
 	const handlerPath = isDev
 		? path.join(repoRoot, 'web', 'build', 'handler.js')
@@ -526,6 +531,34 @@ function registerWindowIpc() {
 	ipcMain.on('window:close', (e) => BrowserWindow.fromWebContents(e.sender)?.close());
 }
 
+// Native pickers for Settings -> Backups. They return a path (or null when
+// cancelled); the renderer posts it to a form action and the backend reads or
+// writes that path itself, so a backup never travels through the web server.
+async function pickPath(e, defaultPath, options) {
+	const win = BrowserWindow.fromWebContents(e.sender);
+	const result = await dialog.showOpenDialog(win, {
+		...options,
+		defaultPath: typeof defaultPath === 'string' ? defaultPath : undefined
+	});
+	return result.canceled ? null : (result.filePaths[0] ?? null);
+}
+
+function registerBackupIpc() {
+	ipcMain.handle('backup:pickFolder', (e, defaultPath) =>
+		pickPath(e, defaultPath, {
+			title: 'Choose a backup folder',
+			properties: ['openDirectory', 'createDirectory']
+		})
+	);
+	ipcMain.handle('backup:pickFile', (e, defaultPath) =>
+		pickPath(e, defaultPath, {
+			title: 'Restore from a backup',
+			properties: ['openFile'],
+			filters: [{ name: 'job-applier backup', extensions: ['zip'] }]
+		})
+	);
+}
+
 // SIGTERM the sidecar and resolve once it's actually gone (SIGKILL, then give up,
 // after `graceMs`). The updater path awaits this before handing off to the installer:
 // the sidecar's exe lives inside the install directory, and Windows won't let NSIS
@@ -567,6 +600,7 @@ function shutdown() {
 }
 
 registerWindowIpc();
+registerBackupIpc();
 registerUpdaterIpc();
 // Guard the whole boot chain: a rejection here (failed dev-server load, web
 // handler import, etc.) must not surface as an uncaught exception, or the

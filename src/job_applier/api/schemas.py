@@ -4,7 +4,12 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
-from job_applier.contracts import MAX_GHOSTED_AFTER_DAYS, MIN_GHOSTED_AFTER_DAYS
+from job_applier.contracts import (
+    MAX_BACKUP_KEEP,
+    MAX_GHOSTED_AFTER_DAYS,
+    MIN_BACKUP_KEEP,
+    MIN_GHOSTED_AFTER_DAYS,
+)
 from job_applier.countries import MAX_HYBRID_CITIES
 from job_applier.models.db import ApplicationStatus, FilterStatus
 
@@ -414,6 +419,55 @@ class PreferencesUpdate(BaseModel):
         ge=MIN_GHOSTED_AFTER_DAYS,
         le=MAX_GHOSTED_AFTER_DAYS,
     )
+
+
+class BackupOut(BaseModel):
+    """One backup zip. ``error`` is set (and the rest mostly empty) for a file in
+    the backup folder that isn't a restorable backup."""
+
+    path: str
+    filename: str
+    kind: Literal["manual", "auto", "pre-restore"]
+    created_at: Optional[str] = None
+    app_version: Optional[str] = None
+    size_bytes: int
+    counts: dict[str, int] = {}
+    error: Optional[str] = None
+
+
+# Pydantic needs the literal values; keep in step with contracts.BACKUP_FREQUENCIES.
+BackupFrequency = Literal["off", "daily", "weekly"]
+
+
+class BackupSettingsOut(BaseModel):
+    folder: str
+    default_folder: str
+    frequency: BackupFrequency
+    keep: int
+    last_auto_at: Optional[str] = None
+
+
+class BackupStateOut(BaseModel):
+    settings: BackupSettingsOut
+    backups: list[BackupOut]
+
+
+class BackupSettingsUpdate(BaseModel):
+    """Partial update; an omitted field keeps its value and a blank ``folder``
+    resets it to the default."""
+
+    folder: Optional[str] = None
+    frequency: Optional[BackupFrequency] = None
+    keep: Optional[int] = Field(default=None, ge=MIN_BACKUP_KEEP, le=MAX_BACKUP_KEEP)
+
+
+class BackupPathIn(BaseModel):
+    path: str = Field(min_length=1)
+
+
+class RestoreOut(BaseModel):
+    restored: BackupOut
+    safety_backup: Optional[BackupOut] = None
 
 
 class TaskOut(BaseModel):
