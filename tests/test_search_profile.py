@@ -398,7 +398,10 @@ def test_put_profile_min_salary_keeps_on_omit_clears_on_null_and_rematches(clien
     # Accepting AI suggestions (no field) must not wipe it; an explicit null clears it.
     assert c.put("/api/search-profile", json=base).json()["min_salary"] == 150000
     assert c.put("/api/search-profile", json={**base, "min_salary": None}).json()["min_salary"] is None
-    assert len(rematches) == 3
+    # 0 means "no minimum" too, and is stored as null so nothing else has to say so.
+    c.put("/api/search-profile", json={**base, "min_salary": 150000})
+    assert c.put("/api/search-profile", json={**base, "min_salary": 0}).json()["min_salary"] is None
+    assert len(rematches) == 5
 
 
 def test_put_profile_rejects_a_negative_min_salary(client):

@@ -44,7 +44,7 @@ from job_applier.models.db import (
     SearchProfile,
     engine,
 )
-from job_applier.salary import stored_salary
+from job_applier.salary import SALARY_COLUMNS, stored_salary
 from job_applier.sources.base import RawJob
 
 log = logging.getLogger(__name__)
@@ -169,10 +169,7 @@ def match_profile(
                 JobPosting.remote,
                 JobPosting.tags,
                 JobPosting.countries,
-                JobPosting.salary_min,
-                JobPosting.salary_max,
-                JobPosting.salary_currency,
-                JobPosting.salary_period,
+                *(getattr(JobPosting, col) for col in SALARY_COLUMNS),
                 Company.name.label("company_name"),
                 pruned.label("pruned"),
             )

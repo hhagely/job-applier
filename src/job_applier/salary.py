@@ -14,10 +14,8 @@ import re
 from dataclasses import dataclass
 from typing import Any, Optional
 
-#: Periods a salary can be stated per. ``day`` is kept for display, but isn't
-#: annualized: how many days a year a day rate covers would be a guess.
-PERIODS = ("year", "month", "week", "day", "hour")
-
+# Yearly multipliers. ``day`` is a valid period too, kept for display, but has
+# none: how many days a year a day rate covers would be a guess.
 _PER_YEAR = {"year": 1, "month": 12, "week": 52, "hour": 2080}
 
 # A full-time salary, annualized, outside this is not a salary (a stipend, a
@@ -28,8 +26,10 @@ _MAX_ANNUAL = 5_000_000
 
 @dataclass(frozen=True)
 class Salary:
-    """A pay range. ``min``/``max`` are in ``currency`` per ``period``; a single
-    stated figure has both set to it."""
+    """A pay range. ``min``/``max`` are in ``currency`` per ``period`` (``year``,
+    ``month``, ``week``, ``day``, or ``hour``). Either bound may be ``None`` when
+    a source's structured pay gave only one; a single figure parsed from text
+    sets both to it."""
 
     min: Optional[float]
     max: Optional[float]
@@ -46,12 +46,13 @@ def annualize(value: Optional[float], period: Optional[str]) -> Optional[float]:
 
 
 def short_money(value: float, currency: str) -> str:
-    """``$150k`` / ``£42.5k`` / ``$31.2`` for a drop reason."""
+    """``$150k`` / ``£42.5k`` / ``$31.20`` for a drop reason. Rounds before
+    choosing the format, so $53,040 is ``$53k``, not ``$53.0k``."""
     symbol = _SYMBOLS.get(currency, f"{currency} ")
     if value >= 1000:
-        k = value / 1000
+        k = round(value / 1000, 1)
         return f"{symbol}{k:.0f}k" if k == int(k) or k >= 100 else f"{symbol}{k:.1f}k"
-    return f"{symbol}{value:g}"
+    return f"{symbol}{value:.0f}" if value == int(value) else f"{symbol}{value:.2f}"
 
 
 _SYMBOLS = {"USD": "$", "CAD": "CA$", "AUD": "A$", "GBP": "£", "EUR": "€"}
@@ -146,17 +147,26 @@ _NUMBER = r"(?P<{n}>\d{{1,3}}(?:,\d{{3}})+(?:\.\d{{1,2}})?|\d+(?:\.\d{{1,2}})?)"
 _SUFFIX = r"(?P<{n}>[kK](?![a-zA-Z]))?"
 # Not a salary: "$2.4B", "$100M+ ARR", "$5 million".
 _BIG = r"(?!\s?(?:[mMbB](?![a-zA-Z])|million|billion|mm\b))"
-_CODE_PREFIX = r"(?:(?:USD|CAD|AUD|GBP|EUR)\s?)?"
+# Currency codes written next to a figure ("$160,000 USD", "USD $124,000").
+_CODES = "USD|CAD|AUD|GBP|EUR|NZD|SGD|CHF"
+_CODE_PREFIX = rf"(?:(?:{_CODES})\s?)?"
+_CODE_SUFFIX = rf"(?:\s?(?P<code>{_CODES})\b)?"
+
+
+def _figure(n: int, *, symbol_optional: bool = False) -> str:
+    """One amount, its groups suffixed ``n``: symbol, number, optional ``k``."""
+    symbol = _CURRENCY.format(n=f"c{n}") + r"\s?"
+    if symbol_optional:
+        symbol = f"(?:{symbol})?"
+    return symbol + _NUMBER.format(n=f"n{n}") + _SUFFIX.format(n=f"k{n}") + _BIG
+
+
+# The second figure's symbol is optional: "$150,000 - 180,000".
 _RANGE = re.compile(
-    _CURRENCY.format(n="c1") + r"\s?" + _NUMBER.format(n="n1") + _SUFFIX.format(n="k1") + _BIG
-    + r"\s*(?:-|–|—|to|and)\s*" + _CODE_PREFIX
-    + r"(?:" + _CURRENCY.format(n="c2") + r"\s?)?" + _NUMBER.format(n="n2") + _SUFFIX.format(n="k2") + _BIG
-    + r"(?:\s?(?P<code>USD|CAD|AUD|GBP|EUR|NZD|SGD|CHF)\b)?"
+    _figure(1) + r"\s*(?:-|–|—|to|and)\s*" + _CODE_PREFIX
+    + _figure(2, symbol_optional=True) + _CODE_SUFFIX
 )
-_SINGLE = re.compile(
-    _CURRENCY.format(n="c1") + r"\s?" + _NUMBER.format(n="n1") + _SUFFIX.format(n="k1") + _BIG
-    + r"(?:\s?(?P<code>USD|CAD|AUD|GBP|EUR|NZD|SGD|CHF)\b)?"
-)
+_SINGLE = re.compile(_figure(1) + _CODE_SUFFIX)
 
 _PERIOD_AFTER = [
     ("hour", re.compile(r"^\s*(?:/\s?(?:hr|hour)\b|per\s+hour|an\s+hour|hourly)", re.I)),
@@ -177,7 +187,7 @@ _NOT_PAY = re.compile(
 # package", "$10k - $20k signing bonus", "a $5,000 annual stipend". Only filler
 # may sit between, so "$150k - $180k plus bonus" still reads as a salary.
 _NOT_PAY_AFTER = re.compile(
-    r"\s*(?:(?:USD|CAD|AUD|GBP|EUR|in|of|a|an|annual|yearly|one[\s-]?time|total)\s+)*"
+    rf"\s*(?:(?:{_CODES}|in|of|a|an|annual|yearly|one[\s-]?time|total)\s+)*"
     + _NOT_PAY.pattern,
     re.I,
 )
@@ -265,10 +275,11 @@ def parse_salary_text(description: str) -> Optional[Salary]:
     "$150k to $180k", "$75/hr"), or ``None``.
 
     A range in salary magnitudes is read as yearly unless a period follows it.
-    A single figure, or a range too small to be yearly, is read only when a
-    period follows it and pay words introduce it ("Pay: $75/hr"), since a lone
-    "$5,000" is as likely a stipend as a salary. Figures introduced by a benefit
-    word ("bonus", "401k match") are skipped. When
+    A single figure, or a range too small to be yearly, is read only when pay
+    words introduce it and a period follows it ("Pay: $75/hr") or an "hourly"
+    heading comes just before it ("Hourly Rate Range $23.41 - $31.20"), since a
+    lone "$5,000" is as likely a stipend as a salary. Figures named as a benefit
+    ("bonus", "401k match", "relocation package") are skipped. When
     the text states several ranges (pay zones, per-location bands), the result
     spans them all: the lowest minimum and the highest maximum in the first
     currency found, annualized when they're stated per different periods.
@@ -334,22 +345,20 @@ def stored_salary(row: Any) -> Optional[Salary]:
     return Salary(min=row.salary_min, max=row.salary_max, currency=currency, period=period)
 
 
+def salary_columns(salary: Optional[Salary]) -> dict[str, Any]:
+    """``salary`` as ``JobPosting``'s ``salary_*`` column values (all ``None``
+    when there's no salary): the inverse of ``stored_salary``."""
+    return {
+        "salary_min": salary.min if salary else None,
+        "salary_max": salary.max if salary else None,
+        "salary_currency": salary.currency if salary else None,
+        "salary_period": salary.period if salary else None,
+    }
+
+
+#: Every ``salary_*`` column, in ``salary_columns`` order.
+SALARY_COLUMNS = tuple(salary_columns(None))
+
 #: The currency ``SearchProfile.min_salary`` is stated in.
 MIN_SALARY_CURRENCY = "USD"
 
-
-def below_minimum(salary: Optional[Salary], minimum: Optional[int]) -> Optional[str]:
-    """The drop reason when ``salary`` tops out below a yearly USD ``minimum``,
-    else ``None``. Never a guess: no minimum, no salary, no stated top, another
-    currency, or a period with no safe yearly conversion all keep the posting.
-    The top of the range is what's compared, so a range reaching the minimum stays.
-    """
-    if not minimum or salary is None or salary.currency != MIN_SALARY_CURRENCY:
-        return None
-    top = annualize(salary.max, salary.period)
-    if top is None or top >= minimum:
-        return None
-    stated = short_money(top, salary.currency)
-    if salary.period != "year":
-        stated += f" a year ({short_money(salary.max or 0, salary.currency)}/{salary.period})"
-    return f"salary max {stated} below your {short_money(minimum, MIN_SALARY_CURRENCY)} minimum"

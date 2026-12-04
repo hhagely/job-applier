@@ -11,9 +11,11 @@ from job_applier.models.db import FilterStatus, SearchProfile
 from job_applier.salary import (
     Salary,
     annualize,
-    below_minimum,
     parse_salary_text,
     posting_salary,
+    salary_columns,
+    short_money,
+    stored_salary,
 )
 from job_applier.sources.base import RawJob
 
@@ -186,8 +188,25 @@ def test_never_drops_on_a_guess_or_an_overlap(salary):
 
 
 def test_hourly_pay_is_annualized_before_comparing():
-    reason = below_minimum(Salary(25, 30, "USD", "hour"), 150000)
-    assert reason == "salary max $62.4k a year ($30/hour) below your $150k minimum"
+    result = evaluate_profile(_job(Salary(25, 30, "USD", "hour")), _cfg(150000))
+    assert result.reason == "salary max $62.4k a year ($30/hour) below your $150k minimum"
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(150000, "$150k"), (53040, "$53k"), (42500, "$42.5k"), (999_960, "$1000k"), (30, "$30"),
+     (31.2, "$31.20")],
+)
+def test_short_money_rounds_before_choosing_a_format(value, expected):
+    assert short_money(value, "USD") == expected
+
+
+def test_salary_columns_round_trip_through_stored_salary():
+    from types import SimpleNamespace
+
+    salary = Salary(25.5, 31.0, "USD", "hour")
+    assert stored_salary(SimpleNamespace(**salary_columns(salary))) == salary
+    assert stored_salary(SimpleNamespace(**salary_columns(None))) is None
 
 
 def test_a_profile_without_criteria_still_carries_its_minimum():

@@ -279,8 +279,8 @@ class SearchProfileBody(BaseModel):
     # /suggest-roles command, the recommendations accept) can't wipe them.
     markets: Optional[list[MarketBody]] = None
     # Lowest acceptable yearly salary in USD; None turns the rule off. Omitted on
-    # a PUT leaves it as it is (same reason as ``markets``), so only an explicit
-    # null clears it.
+    # a PUT leaves it as it is (same reason as ``markets``); an explicit null or
+    # 0 clears it (the PUT stores 0 as null).
     min_salary: Optional[int] = Field(default=None, ge=0, le=10_000_000)
 
 

@@ -20,7 +20,7 @@ from job_applier.contracts import BOARD_GONE_ERRORS
 from job_applier.countries import posting_countries
 from job_applier.models.db import engine
 from job_applier.models.scoping import _active_profile_id_from, _insert_default_profile
-from job_applier.salary import posting_salary
+from job_applier.salary import SALARY_COLUMNS, posting_salary, salary_columns
 
 
 def run() -> None:
@@ -571,12 +571,11 @@ def _ensure_salary_columns() -> None:
                 payload = None
             found = posting_salary(source, payload, description)
             if found:
-                updates.append((found.min, found.max, found.currency, found.period, job_id))
+                updates.append((*salary_columns(found).values(), job_id))
         if updates:
+            assignments = ", ".join(f"{col} = ?" for col in SALARY_COLUMNS)
             conn.exec_driver_sql(
-                "UPDATE jobposting SET salary_min = ?, salary_max = ?, "
-                "salary_currency = ?, salary_period = ? WHERE id = ?",
-                updates,
+                f"UPDATE jobposting SET {assignments} WHERE id = ?", updates
             )
         conn.commit()
 

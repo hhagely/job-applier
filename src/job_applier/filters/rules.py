@@ -60,7 +60,7 @@ from job_applier.countries import (
     text_regions,
 )
 from job_applier.models.db import FilterStatus, SearchProfile
-from job_applier.salary import below_minimum
+from job_applier.salary import MIN_SALARY_CURRENCY, annualize, short_money
 
 
 def _alt_pattern(terms: list[str]) -> str:
@@ -220,7 +220,7 @@ def build_config(
         home_state=canonical_state,
         home_state_abbr=STATE_ABBREV_BY_NAME.get(canonical_state) if canonical_state else None,
         markets=markets,
-        min_salary=min_salary or None,
+        min_salary=min_salary,
         seniority_re=seniority_re,
         title_re=title_re,
         required_long_re=required_long_re,
@@ -304,7 +304,7 @@ def config_for(profile: Optional[SearchProfile]) -> FilterConfig:
         # roles exist, so a fresh profile (empty lists) must not silently drop
         # the state the user just chose.
         canonical = _canonical_state(profile.home_state)
-        min_salary = profile.min_salary or None
+        min_salary = profile.min_salary
         if canonical is None and markets == _BUILTIN_DEFAULT.markets and min_salary is None:
             return _BUILTIN_DEFAULT
         return replace(
@@ -731,6 +731,24 @@ def evaluate_shared(
     return FilterResult(FilterStatus.passed)
 
 
+def _below_min_salary(raw: RawJob, cfg: FilterConfig) -> Optional[str]:
+    """The drop reason when the posting's salary tops out below the profile's
+    yearly USD minimum, else ``None``. Never a guess: no minimum, no salary, no
+    stated top, another currency, or a period with no safe yearly conversion
+    all keep the posting. The top of the range is what's compared, so a range
+    that reaches the minimum stays."""
+    salary, minimum = raw.salary, cfg.min_salary
+    if not minimum or salary is None or salary.currency != MIN_SALARY_CURRENCY:
+        return None
+    top = annualize(salary.max, salary.period)
+    if top is None or top >= minimum:
+        return None
+    stated = short_money(top, salary.currency)
+    if salary.period != "year":
+        stated += f" a year ({short_money(salary.max or 0, salary.currency)}/{salary.period})"
+    return f"salary max {stated} below your {short_money(minimum, MIN_SALARY_CURRENCY)} minimum"
+
+
 def evaluate_profile(raw: RawJob, config: Optional[FilterConfig] = None) -> FilterResult:
     """One profile's personal rules (its countries and visa sponsorship,
     home-state allow-list, minimum salary, seniority, title keywords, excluded and required
@@ -764,7 +782,7 @@ def evaluate_profile(raw: RawJob, config: Optional[FilterConfig] = None) -> Filt
         )
 
     # 5b. Minimum salary: only a stated USD salary whose top is below it.
-    if salary_reason := below_minimum(raw.salary, cfg.min_salary):
+    if salary_reason := _below_min_salary(raw, cfg):
         return FilterResult(FilterStatus.dropped, salary_reason)
 
     # 6. Seniority (configurable)

@@ -795,7 +795,8 @@ def test_migration_backfills_salaries_and_adds_min_salary(tmp_path, monkeypatch)
             (1, 'lever', 'a', 'u1', 't', '',
              '{"salaryRange": {"min": 150000, "max": 170000, "currency": "USD", "interval": "per-year-salary"}}'),
             (2, 'greenhouse', 'b', 'u2', 't', 'Salary range: $90,000 - $110,000', '{}'),
-            (3, 'greenhouse', 'c', 'u3', 't', 'Competitive pay.', NULL);
+            (3, 'greenhouse', 'c', 'u3', 't', 'Competitive pay.', NULL),
+            (4, 'greenhouse', 'd', 'u4', 't', 'Salary range: $70,000 - $80,000', 'not json');
         """,
     )
     assert "min_salary" in _cols(db_path, "searchprofile")
@@ -811,4 +812,6 @@ def test_migration_backfills_salaries_and_adds_min_salary(tmp_path, monkeypatch)
         (1, 150000, 170000, "USD", "year"),
         (2, 90000, 110000, "USD", "year"),
         (3, None, None, None, None),
+        # Unreadable raw doesn't stop startup; the description still has it.
+        (4, 70000, 80000, "USD", "year"),
     ]
