@@ -195,9 +195,11 @@
 							bind:value={min_salary}
 						/>
 						<small>
-							Drops a posting only when it lists a salary in US dollars and the top of its range is
-							below this. Hourly pay is compared as 2,080 hours a year. Postings with no salary, or
-							one in another currency, are always kept. Leave empty to skip.
+							Drops a posting only when it lists a salary and the top of its range is below this.
+							Hourly pay is compared as 2,080 hours a year, and other currencies are converted to US
+							dollars with the European Central Bank's daily rates, refreshed each time jobs are
+							fetched. Postings with no salary, or in a currency the ECB doesn't quote, are always
+							kept. Leave empty to skip.
 						</small>
 					</div>
 					<div style="margin-top:14px">

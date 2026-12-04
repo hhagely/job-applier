@@ -47,6 +47,20 @@ def rematches(monkeypatch) -> list[int]:
     return started
 
 
+@pytest.fixture(autouse=True)
+def _no_fx_network(monkeypatch) -> None:
+    """Every scrape refreshes the ECB exchange rates; in tests that download
+    fails like an offline network, so the stored rates (none) stay."""
+    import httpx
+
+    from job_applier import fx
+
+    def _offline() -> str:
+        raise httpx.ConnectError("no network in tests")
+
+    monkeypatch.setattr(fx, "_download", _offline)
+
+
 @pytest.fixture
 def make_raw() -> Callable[..., RawJob]:
     """Factory for `RawJob` instances with sensible defaults that pass the hard filter.

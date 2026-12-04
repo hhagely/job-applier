@@ -17,9 +17,10 @@ over the stored postings; the verdict lands on that profile's JobProfileLink):
       workable from (for this profile) is one the profile needs sponsorship in.
   5. If the posting names an explicit US-state allow-list, the profile's home
      state must be in it. Skipped when no home state is configured.
-  5b. With a minimum salary (yearly USD) set, a posting whose stated USD
-      salary tops out below it, annualized, is dropped. No salary, another
-      currency, or a period with no safe yearly conversion is kept.
+  5b. With a minimum salary (yearly USD) set, a posting whose stated salary
+      tops out below it, annualized and converted to USD with the stored ECB
+      rates (``fx``), is dropped. No salary, a currency with no known rate, or a
+      period with no safe yearly conversion is kept.
   6. Title must indicate one of the configured seniority terms.
   6b. Title must contain one of the configured title keywords (the job
       function, e.g. "project manager"). Skipped when none are configured.
@@ -45,6 +46,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field, replace
+from collections.abc import Mapping
 from typing import Optional
 
 from job_applier.contracts import RawJob
@@ -60,7 +62,7 @@ from job_applier.countries import (
     text_regions,
 )
 from job_applier.models.db import FilterStatus, SearchProfile
-from job_applier.salary import MIN_SALARY_CURRENCY, annualize, short_money
+from job_applier.salary import MIN_SALARY_CURRENCY, annualize, short_money, to_usd
 
 
 def _alt_pattern(terms: list[str]) -> str:
@@ -155,6 +157,9 @@ class FilterConfig:
     markets: tuple[Market, ...] = (US_MARKET,)
     # Lowest acceptable yearly USD salary, or ``None`` to skip the rule.
     min_salary: Optional[int] = None
+    # US dollars per unit of each currency (``fx.with_rates``), for comparing a
+    # non-USD salary to ``min_salary``. Empty keeps every non-USD posting.
+    usd_rates: Mapping[str, float] = field(default_factory=dict)
 
     seniority_re: Optional[re.Pattern[str]] = None
     title_re: Optional[re.Pattern[str]] = None
@@ -733,19 +738,27 @@ def evaluate_shared(
 
 def _below_min_salary(raw: RawJob, cfg: FilterConfig) -> Optional[str]:
     """The drop reason when the posting's salary tops out below the profile's
-    yearly USD minimum, else ``None``. Never a guess: no minimum, no salary, no
-    stated top, another currency, or a period with no safe yearly conversion
-    all keep the posting. The top of the range is what's compared, so a range
-    that reaches the minimum stays."""
+    yearly USD minimum, else ``None``. Another currency is converted with
+    ``cfg.usd_rates``. Never a guess: no minimum, no salary, no stated top, a
+    currency with no known rate, or a period with no safe yearly conversion all
+    keep the posting. The top of the range is what's compared, so a range that
+    reaches the minimum stays."""
     salary, minimum = raw.salary, cfg.min_salary
-    if not minimum or salary is None or salary.currency != MIN_SALARY_CURRENCY:
+    if not minimum or salary is None:
         return None
     top = annualize(salary.max, salary.period)
-    if top is None or top >= minimum:
+    top_usd = to_usd(top, salary.currency, cfg.usd_rates) if top is not None else None
+    if top is None or top_usd is None or top_usd >= minimum:
         return None
     stated = short_money(top, salary.currency)
+    notes = []
+    if salary.currency != MIN_SALARY_CURRENCY:
+        notes.append(f"~{short_money(top_usd, MIN_SALARY_CURRENCY)}")
     if salary.period != "year":
-        stated += f" a year ({short_money(salary.max or 0, salary.currency)}/{salary.period})"
+        stated += " a year"
+        notes.append(f"{short_money(salary.max or 0, salary.currency)}/{salary.period}")
+    if notes:
+        stated += f" ({', '.join(notes)})"
     return f"salary max {stated} below your {short_money(minimum, MIN_SALARY_CURRENCY)} minimum"
 
 

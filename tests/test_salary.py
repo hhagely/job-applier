@@ -3,6 +3,8 @@ per-profile minimum-salary rule."""
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from job_applier.filters import build_config, config_for, evaluate_profile
@@ -16,6 +18,7 @@ from job_applier.salary import (
     salary_columns,
     short_money,
     stored_salary,
+    to_usd,
 )
 from job_applier.sources.base import RawJob
 
@@ -158,11 +161,15 @@ def _job(salary: Salary | None) -> RawJob:
     )
 
 
-def _cfg(min_salary: int | None):
-    return build_config(
+def _cfg(min_salary: int | None, usd_rates: dict[str, float] | None = None):
+    cfg = build_config(
         role_titles=[], seniority_terms=["senior"], required_tech=["typescript"],
         excluded_tech=[], min_salary=min_salary,
     )
+    return replace(cfg, usd_rates=usd_rates or {})
+
+
+RATES = {"USD": 1.0, "EUR": 1.09, "GBP": 1.27}
 
 
 def test_a_salary_topping_out_below_the_minimum_is_dropped():
@@ -177,7 +184,7 @@ def test_a_salary_topping_out_below_the_minimum_is_dropped():
         Salary(120000, 160000, "USD", "year"),  # range reaches the minimum
         Salary(150000, 150000, "USD", "year"),  # exactly at it
         None,  # no salary listed / unparseable
-        Salary(100000, 120000, "EUR", "year"),  # another currency
+        Salary(100000, 120000, "EUR", "year"),  # another currency, no rates stored
         Salary(500, 600, "USD", "day"),  # no safe yearly conversion
         Salary(130000, None, "USD", "year"),  # no stated top
         Salary(70, 80, "USD", "hour"),  # 80 x 2080 = $166k a year
@@ -219,3 +226,37 @@ def test_no_minimum_keeps_everything():
     assert evaluate_profile(_job(Salary(30000, 40000, "USD", "year")), _cfg(None)).status is (
         FilterStatus.passed
     )
+
+
+# ---- other currencies, converted with the stored ECB rates -----------------
+
+
+def test_a_euro_salary_below_the_minimum_once_converted_is_dropped():
+    result = evaluate_profile(_job(Salary(60000, 70000, "EUR", "year")), _cfg(150000, RATES))
+    assert result.status is FilterStatus.dropped
+    assert result.reason == "salary max €70k (~$76.3k) below your $150k minimum"
+
+
+def test_a_pound_hourly_rate_is_annualized_then_converted():
+    result = evaluate_profile(_job(Salary(40, 50, "GBP", "hour")), _cfg(150000, RATES))
+    assert result.reason == (
+        "salary max £104k a year (~$132k, £50/hour) below your $150k minimum"
+    )
+
+
+@pytest.mark.parametrize(
+    "salary",
+    [
+        Salary(120000, 140000, "EUR", "year"),  # €140k = $152.6k
+        Salary(100000, 120000, "GBP", "year"),  # £120k = $152.4k
+        Salary(5_000_000, 9_000_000, "JPY", "year"),  # no rate for this currency
+    ],
+)
+def test_a_converted_salary_reaching_the_minimum_or_with_no_rate_is_kept(salary):
+    assert evaluate_profile(_job(salary), _cfg(150000, RATES)).status is FilterStatus.passed
+
+
+def test_to_usd():
+    assert to_usd(100, "USD", {}) == 100
+    assert to_usd(100, "EUR", RATES) == pytest.approx(109)
+    assert to_usd(100, "JPY", RATES) is None

@@ -12,6 +12,7 @@ from __future__ import annotations
 import html
 import re
 from dataclasses import dataclass
+from collections.abc import Mapping
 from typing import Any, Optional
 
 # Yearly multipliers. ``day`` is a valid period too, kept for display, but has
@@ -362,3 +363,12 @@ SALARY_COLUMNS = tuple(salary_columns(None))
 #: The currency ``SearchProfile.min_salary`` is stated in.
 MIN_SALARY_CURRENCY = "USD"
 
+
+
+def to_usd(amount: float, currency: str, usd_rates: Mapping[str, float]) -> Optional[float]:
+    """``amount`` of ``currency`` in US dollars, using ``usd_rates`` (US dollars
+    per unit, from ``fx``), or ``None`` when the currency has no known rate."""
+    if currency == MIN_SALARY_CURRENCY:
+        return amount
+    rate = usd_rates.get(currency)
+    return amount * rate if rate else None

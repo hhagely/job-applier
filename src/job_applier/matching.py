@@ -30,6 +30,7 @@ from sqlalchemy import and_, func, not_, or_
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlmodel import Session, select
 
+from job_applier import fx
 from job_applier.ai import tasks
 from job_applier.dedupe import normalize_company
 from job_applier.filters import FilterConfig, config_for, evaluate
@@ -141,7 +142,7 @@ def match_profile(
             # Deleted while this run was queued: writing links for it would undo
             # delete_profile's cleanup (and hand them to a reused id).
             return MatchStats()
-        cfg = config_for(profile)
+        cfg = fx.with_rates(config_for(profile), s)
         # Explicit profile filters below, not just the session pin: these feed
         # subqueries and bulk writes, where being literal beats being clever.
         blacklist = frozenset(
