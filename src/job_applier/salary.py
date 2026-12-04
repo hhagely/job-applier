@@ -21,8 +21,21 @@ _PER_YEAR = {"year": 1, "month": 12, "week": 52, "hour": 2080}
 
 # A full-time salary, annualized, outside this is not a salary (a stipend, a
 # benefit credit, a funding round that slipped past the suffix check).
+# In US dollars: a currency worth much less than a dollar scales both bounds by
+# ``_ROUGH_PER_USD`` (¥9,000,000 is a salary, $9,000,000 isn't).
 _MIN_ANNUAL = 15_000
 _MAX_ANNUAL = 5_000_000
+
+# Roughly how many units of a currency buy one US dollar, for the plausibility
+# bounds only (never for conversion, which uses ``fx``'s daily rates). Only
+# orders of magnitude matter here, so these needn't track the market. A currency
+# missing from the table is treated as worth about a dollar.
+_ROUGH_PER_USD = {
+    "BRL": 5.5, "CNY": 7.2, "CZK": 23, "DKK": 7, "HKD": 7.8, "HUF": 370,
+    "IDR": 16_000, "ILS": 3.7, "INR": 85, "ISK": 140, "JPY": 150, "KRW": 1_400,
+    "MXN": 18, "MYR": 4.5, "NOK": 11, "PHP": 58, "PLN": 4, "RON": 4.6,
+    "SEK": 10.5, "THB": 35, "TRY": 35, "ZAR": 18, "BGN": 1.8,
+}
 
 
 @dataclass(frozen=True)
@@ -47,16 +60,24 @@ def annualize(value: Optional[float], period: Optional[str]) -> Optional[float]:
 
 
 def short_money(value: float, currency: str) -> str:
-    """``$150k`` / ``£42.5k`` / ``$31.20`` for a drop reason. Rounds before
-    choosing the format, so $53,040 is ``$53k``, not ``$53.0k``."""
+    """``$150k`` / ``£42.5k`` / ``$31.20`` / ``JPY 9M`` for a drop reason.
+    Rounds before choosing the format, so $53,040 is ``$53k``, not ``$53.0k``."""
     symbol = _SYMBOLS.get(currency, f"{currency} ")
+    if value >= 1_000_000:
+        m = round(value / 1_000_000, 1)
+        return f"{symbol}{m:.0f}M" if m == int(m) else f"{symbol}{m:.1f}M"
     if value >= 1000:
         k = round(value / 1000, 1)
         return f"{symbol}{k:.0f}k" if k == int(k) or k >= 100 else f"{symbol}{k:.1f}k"
     return f"{symbol}{value:.0f}" if value == int(value) else f"{symbol}{value:.2f}"
 
 
-_SYMBOLS = {"USD": "$", "CAD": "CA$", "AUD": "A$", "GBP": "£", "EUR": "€"}
+# ¥ is left out on purpose: it's both the yen and the yuan.
+_SYMBOLS = {
+    "USD": "$", "CAD": "CA$", "AUD": "A$", "GBP": "£", "EUR": "€", "NZD": "NZ$",
+    "SGD": "S$", "HKD": "HK$", "MXN": "MX$", "BRL": "R$", "INR": "₹", "KRW": "₩",
+    "ILS": "₪", "PHP": "₱",
+}
 
 
 def posting_salary(source: str, raw: Any, description: Optional[str]) -> Optional[Salary]:
@@ -126,16 +147,18 @@ def _make(lo: Any, hi: Any, currency: Any, period: Optional[str]) -> Optional[Sa
         return None
     if lo is not None and hi is not None and lo > hi:
         lo, hi = hi, lo
-    if not _plausible(hi if hi is not None else lo, period):
+    currency = currency.strip().upper()
+    if not _plausible(hi if hi is not None else lo, period, currency):
         return None
-    return Salary(min=lo, max=hi, currency=currency.strip().upper(), period=period)
+    return Salary(min=lo, max=hi, currency=currency, period=period)
 
 
-def _plausible(value: Optional[float], period: str) -> bool:
-    """A figure that annualizes to a full-time salary (a period with no safe
-    conversion passes: there's nothing to check it against)."""
+def _plausible(value: Optional[float], period: str, currency: str) -> bool:
+    """A figure that annualizes to a full-time salary in ``currency`` (a period
+    with no safe conversion passes: there's nothing to check it against)."""
     annual = annualize(value, period)
-    return annual is None or _MIN_ANNUAL <= annual <= _MAX_ANNUAL
+    scale = _ROUGH_PER_USD.get(currency, 1)
+    return annual is None or _MIN_ANNUAL * scale <= annual <= _MAX_ANNUAL * scale
 
 
 # ---- description text -------------------------------------------------------
@@ -143,15 +166,31 @@ def _plausible(value: Optional[float], period: str) -> bool:
 _TAG = re.compile(r"<[^>]+>")
 _SPACE = re.compile(r"\s+")
 
-_CURRENCY = r"(?P<{n}>CA\$|C\$|AU\$|A\$|US\$|\$|£|€)"
+# Every currency the ECB quotes (what ``fx`` can convert).
+_ECB_CODES = (
+    "USD|EUR|JPY|BGN|CZK|DKK|GBP|HUF|PLN|RON|SEK|CHF|ISK|NOK|TRY|AUD|BRL|CAD|CNY|"
+    "HKD|IDR|ILS|INR|KRW|MXN|MYR|NZD|PHP|SGD|THB|ZAR"
+)
+# Codes that may stand in for a symbol before a figure ("CHF 120,000"). PHP is
+# left out: "PHP 8" is far likelier the language than the peso (₱ is read).
+_CODE_SYMBOLS = _ECB_CODES.replace("|PHP", "")
+# A symbol, or a code standing in for one. Letter-led ones must not follow a
+# letter, so "SR$" or "PROJECTS 2024" isn't read as one.
+_CURRENCY = (
+    r"(?P<{n}>(?<![A-Za-z])(?:CA\$|C\$|AU\$|A\$|US\$|NZ\$|S\$|HK\$|MX\$|R\$|"
+    + _CODE_SYMBOLS
+    + r")|\$|£|€|¥|₹|₩|₪|₱)"
+)
 _NUMBER = r"(?P<{n}>\d{{1,3}}(?:,\d{{3}})+(?:\.\d{{1,2}})?|\d+(?:\.\d{{1,2}})?)"
 _SUFFIX = r"(?P<{n}>[kK](?![a-zA-Z]))?"
 # Not a salary: "$2.4B", "$100M+ ARR", "$5 million".
 _BIG = r"(?!\s?(?:[mMbB](?![a-zA-Z])|million|billion|mm\b))"
-# Currency codes written next to a figure ("$160,000 USD", "USD $124,000").
-_CODES = "USD|CAD|AUD|GBP|EUR|NZD|SGD|CHF"
+# Currency codes written next to a figure ("$160,000 USD", "CNY ¥500,000").
+_CODES = _ECB_CODES
 _CODE_PREFIX = rf"(?:(?:{_CODES})\s?)?"
 _CODE_SUFFIX = rf"(?:\s?(?P<code>{_CODES})\b)?"
+# A code before the first figure's symbol: it names the currency ¥ leaves open.
+_LEAD_CODE = rf"(?:(?<![A-Za-z])(?P<lead>{_CODES})\s?)?"
 
 
 def _figure(n: int, *, symbol_optional: bool = False) -> str:
@@ -164,10 +203,12 @@ def _figure(n: int, *, symbol_optional: bool = False) -> str:
 
 # The second figure's symbol is optional: "$150,000 - 180,000".
 _RANGE = re.compile(
-    _figure(1) + r"\s*(?:-|–|—|to|and)\s*" + _CODE_PREFIX
+    _LEAD_CODE + _figure(1) + r"\s*(?:-|–|—|to|and)\s*" + _CODE_PREFIX
     + _figure(2, symbol_optional=True) + _CODE_SUFFIX
 )
-_SINGLE = re.compile(_figure(1) + _CODE_SUFFIX)
+_SINGLE = re.compile(_LEAD_CODE + _figure(1) + _CODE_SUFFIX)
+# Anything ``_RANGE``/``_SINGLE`` could start from ("&" for escaped HTML).
+_MAY_HAVE_CURRENCY = re.compile(rf"[$£€¥₹₩₪₱&]|\b(?:{_CODES})\b")
 
 _PERIOD_AFTER = [
     ("hour", re.compile(r"^\s*(?:/\s?(?:hr|hour)\b|per\s+hour|an\s+hour|hourly)", re.I)),
@@ -197,7 +238,14 @@ _PAY = re.compile(
     re.I,
 )
 
-_PREFIX_CURRENCY = {"CA$": "CAD", "C$": "CAD", "AU$": "AUD", "A$": "AUD", "US$": "USD", "$": "USD", "£": "GBP", "€": "EUR"}
+# A symbol's currency. ¥ is ``None``: yen or yuan, so it's read only when a
+# code says which.
+_PREFIX_CURRENCY: dict[str, Optional[str]] = {
+    "CA$": "CAD", "C$": "CAD", "AU$": "AUD", "A$": "AUD", "US$": "USD", "$": "USD",
+    "£": "GBP", "€": "EUR", "NZ$": "NZD", "S$": "SGD", "HK$": "HKD", "MX$": "MXN",
+    "R$": "BRL", "₹": "INR", "₩": "KRW", "₪": "ILS", "₱": "PHP", "¥": None,
+    **{code: code for code in _CODE_SYMBOLS.split("|")},
+}
 
 
 def _plain_text(description: str) -> str:
@@ -258,7 +306,9 @@ def _candidate(
     introduced = _PAY.search(text, max(window, prev_end), m.start())
     if introduced is None and _NOT_PAY_AFTER.match(text, m.end()):
         return None
-    currency = m.group("code") or _PREFIX_CURRENCY[m.group("c1")]
+    currency = m.group("code") or m.group("lead") or _PREFIX_CURRENCY[m.group("c1")]
+    if currency is None:
+        return None
     period = _period_for(text, m.start(), m.end(), hi)
     if period is None:
         if explicit_only:
@@ -266,7 +316,7 @@ def _candidate(
         # An unmarked range in salary magnitudes is yearly; anything smaller
         # could be hourly or a benefit, so it isn't read at all.
         period = "year"
-    if not _plausible(hi, period) or lo > hi:
+    if not _plausible(hi, period, currency) or lo > hi:
         return None
     return Salary(min=lo, max=hi, currency=currency, period=period)
 
@@ -282,10 +332,12 @@ def parse_salary_text(description: str) -> Optional[Salary]:
     lone "$5,000" is as likely a stipend as a salary. Figures named as a benefit
     ("bonus", "401k match", "relocation package") are skipped. When
     the text states several ranges (pay zones, per-location bands), the result
-    spans them all: the lowest minimum and the highest maximum in the first
-    currency found, annualized when they're stated per different periods.
+    spans them all: the lowest minimum and the highest maximum in one currency,
+    annualized when they're stated per different periods. That currency is USD
+    when any range is in it (the minimum salary is in USD, and the US is always
+    searched), else the first one found.
     """
-    if not any(c in description for c in "$£€&"):
+    if not _MAY_HAVE_CURRENCY.search(description):
         return None
     text = _plain_text(description)
     found: list[Salary] = []
@@ -315,7 +367,8 @@ def parse_salary_text(description: str) -> Optional[Salary]:
 def _combine(found: list[Salary]) -> Optional[Salary]:
     if not found:
         return None
-    currency = found[0].currency
+    currencies = {s.currency for s in found}
+    currency = MIN_SALARY_CURRENCY if MIN_SALARY_CURRENCY in currencies else found[0].currency
     same = [s for s in found if s.currency == currency]
     periods = {s.period for s in same}
     if len(periods) > 1:

@@ -260,3 +260,67 @@ def test_to_usd():
     assert to_usd(100, "USD", {}) == 100
     assert to_usd(100, "EUR", RATES) == pytest.approx(109)
     assert to_usd(100, "JPY", RATES) is None
+
+
+# ---- currencies beyond USD/GBP/EUR ------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Salary: CHF 120,000 - 150,000", Salary(120000, 150000, "CHF", "year")),
+        ("Base salary EUR 70k - 80k", Salary(70000, 80000, "EUR", "year")),
+        ("Compensation: ₹3,000,000 - ₹4,500,000", Salary(3_000_000, 4_500_000, "INR", "year")),
+        ("Salary range ₩80,000,000 - ₩100,000,000", Salary(80_000_000, 100_000_000, "KRW", "year")),
+        ("Salary: ¥9,000,000 - ¥12,000,000 JPY", Salary(9_000_000, 12_000_000, "JPY", "year")),
+        ("Salary: CNY ¥500,000 - ¥700,000", Salary(500_000, 700_000, "CNY", "year")),
+        ("Pay: R$ 180,000 - R$ 240,000", Salary(180_000, 240_000, "BRL", "year")),
+        ("Salary: NZ$140,000 - NZ$160,000", Salary(140_000, 160_000, "NZD", "year")),
+        ("Pay: SEK 55,000 per month", Salary(55_000, 55_000, "SEK", "month")),
+    ],
+)
+def test_reads_other_currencies_by_code_or_symbol(text, expected):
+    assert parse_salary_text(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Salary: ¥9,000,000 - ¥12,000,000",  # yen or yuan: not guessed
+        "Experience with PHP 7 - 8 required",  # the language, not the peso
+        "Salary: $9,000,000 - $12,000,000",  # a dollar figure that size isn't pay
+    ],
+)
+def test_ambiguous_or_implausible_figures_are_not_read(text):
+    assert parse_salary_text(text) is None
+
+
+def test_structured_pay_in_a_small_unit_currency_is_plausible():
+    raw = {"salaryRange": {"min": 9_000_000, "max": 12_000_000, "currency": "JPY",
+                           "interval": "per-year-salary"}}
+    assert posting_salary("lever", raw, "") == Salary(9_000_000, 12_000_000, "JPY", "year")
+
+
+def test_a_yen_salary_is_converted_and_shown_in_millions():
+    result = evaluate_profile(
+        _job(Salary(9_000_000, 12_000_000, "JPY", "year")), _cfg(150000, {"JPY": 0.0066})
+    )
+    assert result.reason == "salary max JPY 12M (~$79.2k) below your $150k minimum"
+
+
+def test_short_money_shortens_millions():
+    assert short_money(1_250_000, "INR") == "₹1.2M"
+    assert short_money(12_000_000, "JPY") == "JPY 12M"
+
+
+def test_a_us_band_wins_over_a_band_in_another_currency_listed_first():
+    text = (
+        "In the UK, the base compensation range is GBP 81,000 - GBP 97,000. "
+        "In the US, the base compensation range is $123,933 - $148,719."
+    )
+    assert parse_salary_text(text) == Salary(123933, 148719, "USD", "year")
+
+
+def test_a_code_before_the_symbol_names_the_currency():
+    text = "Estimated annual salary is between CAD $109,000 - $150,000."
+    assert parse_salary_text(text) == Salary(109000, 150000, "CAD", "year")

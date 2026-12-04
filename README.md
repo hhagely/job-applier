@@ -414,7 +414,10 @@ Then the per-profile rules, edited on the **Search profile** page:
   fetch keeps the last stored rates. A posting that lists no salary, one in a
   currency with no stored rate, or a day rate is never dropped by this rule.
   A verdict uses the rates of the day it was matched; postings aren't re-matched
-  when the rates change.
+  when the rates change. Salaries are read in any currency the ECB quotes, by
+  code ("CHF 120,000") or symbol (€, £, ₹, ₩, R$ and the like); a bare ¥ is
+  skipped since it could be yen or yuan, and when a posting lists pay for
+  several countries, its US-dollar band is the one compared.
   Each job's salary, when the posting gives one, shows in its own **Salary** field
   on the job views ("Not listed" otherwise).
 - **Title keywords** — title must contain one of `title_terms` (the job function).
