@@ -505,3 +505,22 @@ def test_company_coverage_tolerates_unparseable_checked_at(client, stored, expec
         assert datetime.fromisoformat(last.replace("Z", "+00:00")) == datetime.fromisoformat(
             expected.replace("Z", "+00:00")
         )
+
+
+# ---- salary -------------------------------------------------------------------
+
+
+def test_job_detail_carries_the_stored_salary_or_none(client):
+    c, e = client
+    with Session(e) as s:
+        listed = _seed_job(s, source_id="t-1")
+        unlisted = _seed_job(s, source_id="t-2", company="Globex")
+        listed.salary_min, listed.salary_max = 25.0, 31.5
+        listed.salary_currency, listed.salary_period = "USD", "hour"
+        s.add(listed)
+        s.commit()
+        listed_id, unlisted_id = listed.id, unlisted.id
+    assert c.get(f"/api/jobs/{listed_id}").json()["salary"] == {
+        "min": 25.0, "max": 31.5, "currency": "USD", "period": "hour"
+    }
+    assert c.get(f"/api/jobs/{unlisted_id}").json()["salary"] is None

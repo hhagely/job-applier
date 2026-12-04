@@ -51,6 +51,7 @@ from job_applier.models import (
     engine,
 )
 from job_applier.models.db import FilterStatus, SearchProfile
+from job_applier.salary import salary_columns
 from job_applier.sources import RawJob, SourceAdapter, get_all_sources
 
 log = logging.getLogger(__name__)
@@ -269,6 +270,7 @@ def ingest_one(
                 duplicate_of = candidate_id
                 break
 
+    salary = raw.salary or raw.parse_salary()
     posting = JobPosting(
         source=raw.source,
         source_id=raw.source_id,
@@ -286,6 +288,7 @@ def ingest_one(
         raw=raw.raw,
         tags=list(raw.tags),
         countries=list(raw.countries) or None,
+        **salary_columns(salary),
         company_id=company_id,
     )
     if duplicate_of is not None:

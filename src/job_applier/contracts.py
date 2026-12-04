@@ -5,8 +5,9 @@
 The date parsers are shared source-adapter helpers with the same property. The
 ``AppSetting`` key names for the AI configuration live here for the same reason:
 three routers read them and none owns them. This module deliberately has no
-intra-package dependencies beyond the stdlib-only ``countries``, so both ``job_applier.sources`` and
-``job_applier.filters`` can import it without forming the
+intra-package dependencies beyond the stdlib-only ``countries`` and ``salary``,
+so both ``job_applier.sources`` and ``job_applier.filters`` can import it
+without forming the
 ``sources -> filters -> sources`` import cycle that used to require a
 ``TYPE_CHECKING`` guard in the filter and a lazy import in the source registry —
 and so the API routers can import the setting keys without dragging anything in.
@@ -21,6 +22,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from job_applier.countries import posting_countries
+from job_applier.salary import Salary, posting_salary
 
 # ---- AppSetting keys for the AI configuration ------------------------------
 #
@@ -199,7 +201,15 @@ class RawJob:
     # about it; matching rebuilds a RawJob without raw and passes the stored
     # ``JobPosting.countries`` instead.
     countries: list[str] = field(default_factory=list)
+    # The stated pay range. Unlike ``countries`` it isn't filled here: parsing
+    # the description costs more than reading ``raw``, and only ingest (from
+    # the full posting) and matching (from the stored columns) need it.
+    salary: Optional[Salary] = None
 
     def __post_init__(self) -> None:
         if not self.countries and self.raw:
             self.countries = posting_countries(self.source, self.raw)
+
+    def parse_salary(self) -> Optional[Salary]:
+        """The posting's pay range, from the source's pay data or its text."""
+        return posting_salary(self.source, self.raw, self.description)

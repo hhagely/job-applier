@@ -64,6 +64,9 @@ def diagnose_filter(
         try:
             for raw in source.fetch():
                 result.fetched_by_source[source.name] += 1
+                # Ingest stores the salary and matching reads it back; parse it
+                # here so the minimum-salary rule counts its drops too.
+                raw.salary = raw.salary or raw.parse_salary()
                 decision = evaluate(raw, filter_config)
                 bucket = f"{decision.status.value}:{decision.reason or 'ok'}"
                 result.by_source[source.name][bucket] += 1

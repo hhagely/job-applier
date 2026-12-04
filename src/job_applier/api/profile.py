@@ -68,6 +68,7 @@ def profile_out(
         extracted_skills=list(p.extracted_skills or []),
         home_state=p.home_state,
         markets=[MarketBody(**m) for m in p.markets or []],
+        min_salary=p.min_salary,
         recommendations_draft=p.recommendations_draft,
         updated_at=p.updated_at,
         using_defaults=using_defaults,
@@ -170,6 +171,8 @@ def put_search_profile(
     p.home_state = home_state
     if markets is not None:
         p.markets = markets
+    if "min_salary" in body.model_fields_set:
+        p.min_salary = body.min_salary or None
     p.updated_at = datetime.now(timezone.utc)
     session.add(p)
     session.commit()

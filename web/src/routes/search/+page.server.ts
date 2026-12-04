@@ -38,6 +38,19 @@ function readMarkets(raw: FormDataEntryValue | null): Market[] | undefined {
 	}
 }
 
+// The minimum-salary input: blank clears it (null), a field the form didn't post
+// leaves it as it is (undefined), and anything that isn't a whole, non-negative
+// dollar amount is rejected (NaN) so the action can say so. That includes a digit
+// string too long for a safe integer: JSON would turn Infinity into null, quietly
+// clearing the minimum.
+function readMinSalary(raw: FormDataEntryValue | null): number | null | undefined {
+	if (typeof raw !== 'string') return undefined;
+	const cleaned = raw.replace(/[$,\s]/g, '');
+	if (!cleaned) return null;
+	const value = Number(cleaned);
+	return /^\d+$/.test(cleaned) && Number.isSafeInteger(value) ? value : NaN;
+}
+
 function readProfile(form: FormData): SearchProfileBody {
 	const homeState = form.get('home_state');
 	return {
@@ -48,7 +61,8 @@ function readProfile(form: FormData): SearchProfileBody {
 		excluded_tech: splitList(form.get('excluded_tech')),
 		extracted_skills: splitList(form.get('extracted_skills')),
 		home_state: typeof homeState === 'string' && homeState.trim() ? homeState.trim() : null,
-		markets: readMarkets(form.get('markets'))
+		markets: readMarkets(form.get('markets')),
+		min_salary: readMinSalary(form.get('min_salary'))
 	};
 }
 
@@ -116,8 +130,12 @@ export const actions: Actions = {
 
 	save: async ({ request, fetch }) => {
 		const form = await request.formData();
+		const body = readProfile(form);
+		if (Number.isNaN(body.min_salary)) {
+			return fail(400, { error: 'Minimum salary must be a whole dollar amount, like 150000.' });
+		}
 		try {
-			const profile = await api.saveSearchProfile(fetch, serverApiBase(), readProfile(form));
+			const profile = await api.saveSearchProfile(fetch, serverApiBase(), body);
 			return { ok: true, profile, message: 'Saved.' };
 		} catch (e) {
 			return fail(failStatus(e), { error: errorReason(e) });

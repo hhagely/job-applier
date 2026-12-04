@@ -112,6 +112,7 @@ with no new scrape.
 | **Seniority terms** | The job title must contain one of these. The strictest rule here — `senior` alone excludes every `Staff` and `Principal` posting. |
 | **Required tech** | The posting body or tags must reference one. Tokens of ≤2 characters (`js`, `go`, `ml`) are too ambiguous to pass on their own, so on their own they route a posting to **Manual review** instead. |
 | **Excluded tech** | In the title, disqualifies outright. In the tags, disqualifies unless a competing required-tech framework is also tagged. Mentioned only in the description with no positive signal, it goes to **Manual review** so you decide. |
+| **Minimum salary** | Optional, in US dollars per year. Drops a posting only when it lists a salary in US dollars and the top of its range, converted to yearly (hourly pay counts 2,080 hours), is below this. Postings with no salary, a salary in another currency, or a day rate are always kept. Leave empty to skip. |
 | **State of residence** | Optional. Drops postings whose "we can only hire in X, Y, Z" list leaves your state out. **Unset skips the rule entirely** — no state is assumed. Used only for this filter, stored locally, never sent anywhere. |
 | **Role titles** | The roles you're targeting. Recorded on the profile and filled in by *Suggest roles*; context for AI scoring and drafting only, never used by the filter (title keywords, seniority and tech do the filtering). |
 
@@ -406,6 +407,11 @@ Then the per-profile rules, edited on the **Search profile** page:
   or "nationwide" overrides. **When the profile's state is left unset this rule is
   skipped entirely** (no state is assumed). Your state is used only for this
   filter, stored locally, and never sent anywhere.
+- **Minimum salary** — when `min_salary` is set, a posting whose stated US-dollar
+  salary tops out below it (converted to yearly) drops. A posting that lists no
+  salary, one in another currency, or a day rate is never dropped by this rule.
+  Each job's salary, when the posting gives one, shows in its own **Salary** field
+  on the job views ("Not listed" otherwise).
 - **Title keywords** — title must contain one of `title_terms` (the job function).
 - **Seniority** — title must contain one of `seniority_terms`.
 - **Required tech** — posting body or tags must reference one of `required_tech`.

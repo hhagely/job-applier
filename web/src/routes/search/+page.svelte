@@ -24,6 +24,7 @@
 	let excluded_tech = $state(untrack(() => joinList(data.profile.excluded_tech)));
 	let extracted_skills = $state(untrack(() => joinList(data.profile.extracted_skills)));
 	let home_state = $state(untrack(() => data.profile.home_state ?? ''));
+	let min_salary = $state(untrack(() => salaryInput(data.profile.min_salary)));
 
 	// Re-seed the textareas when the profile changes underneath them: a save or an
 	// accepted draft bumps updated_at, and switching profiles changes the id.
@@ -38,6 +39,7 @@
 			excluded_tech = joinList(profile.excluded_tech);
 			extracted_skills = joinList(profile.extracted_skills);
 			home_state = profile.home_state ?? '';
+			min_salary = salaryInput(profile.min_salary);
 			lastSeen = key;
 		}
 	});
@@ -50,6 +52,10 @@
 
 	function joinList(items: string[]): string {
 		return items.join('\n');
+	}
+
+	function salaryInput(value: number | null | undefined): string {
+		return value == null ? '' : String(value);
 	}
 
 	let draft = $derived(profile.recommendations_draft);
@@ -178,6 +184,22 @@
 							purpose. Leave it unset to skip state filtering entirely.
 						</small>
 					</div>
+					<div class="field" style="margin-top:14px">
+						<span>Minimum salary <span style="color:var(--faint);font-weight:500">(optional, USD per year)</span></span>
+						<input
+							class="input salary-input"
+							name="min_salary"
+							inputmode="numeric"
+							placeholder="e.g. 150000"
+							aria-label="Minimum salary"
+							bind:value={min_salary}
+						/>
+						<small>
+							Drops a posting only when it lists a salary in US dollars and the top of its range is
+							below this. Hourly pay is compared as 2,080 hours a year. Postings with no salary, or
+							one in another currency, are always kept. Leave empty to skip.
+						</small>
+					</div>
 					<div style="margin-top:14px">
 						{#key lastSeen}
 							<MarketsField markets={profile.markets ?? []} countries={data.countries} />
@@ -247,6 +269,9 @@
 <style>
 	.state-select {
 		max-width: 320px;
+	}
+	.salary-input {
+		max-width: 200px;
 	}
 	.state-disclaimer {
 		line-height: 1.5;

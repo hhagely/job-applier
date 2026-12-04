@@ -44,6 +44,7 @@ from job_applier.models.db import (
     SearchProfile,
     engine,
 )
+from job_applier.salary import SALARY_COLUMNS, stored_salary
 from job_applier.sources.base import RawJob
 
 log = logging.getLogger(__name__)
@@ -87,6 +88,7 @@ def _to_raw(row) -> RawJob:  # noqa: ANN001
         remote=row.remote,
         tags=list(row.tags or []),
         countries=list(row.countries or []),
+        salary=stored_salary(row),
     )
 
 
@@ -167,6 +169,7 @@ def match_profile(
                 JobPosting.remote,
                 JobPosting.tags,
                 JobPosting.countries,
+                *(getattr(JobPosting, col) for col in SALARY_COLUMNS),
                 Company.name.label("company_name"),
                 pruned.label("pruned"),
             )

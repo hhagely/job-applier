@@ -213,6 +213,15 @@ export interface StatusPayload {
 	outcome?: string | null;
 }
 
+/** A posting's stated pay range: `min`/`max` in `currency` per `period`. */
+export interface Salary {
+	min: number | null;
+	max: number | null;
+	/** ISO 4217 code, e.g. "USD". */
+	currency: string;
+	period: 'year' | 'month' | 'week' | 'day' | 'hour';
+}
+
 export interface Job {
 	id: number;
 	source: string;
@@ -230,6 +239,8 @@ export interface Job {
 	score?: Score | null;
 	application?: Application | null;
 	duplicate_of?: number | null;
+	/** Null when the posting states no salary we could read. */
+	salary?: Salary | null;
 }
 
 /** Another profile's status on the same posting (read-only). */
@@ -277,6 +288,8 @@ export interface SearchProfile {
 	home_state: string | null;
 	/** Countries searched besides the US; empty means the US only. */
 	markets?: Market[];
+	/** Lowest acceptable yearly salary in USD; null leaves the rule off. */
+	min_salary?: number | null;
 	recommendations_draft: SearchProfileRecommendation | null;
 	updated_at: string | null;
 	using_defaults: boolean;
@@ -333,6 +346,8 @@ export interface SearchProfileBody {
 	home_state?: string | null;
 	/** Countries searched besides the US. Omitted leaves them as they are; [] clears them. */
 	markets?: Market[];
+	/** Yearly USD minimum. Omitted leaves it as it is; null (or 0) clears it. */
+	min_salary?: number | null;
 }
 
 export interface Resume {

@@ -782,3 +782,36 @@ def test_boards_disabled_by_transient_errors_come_back(tmp_path, monkeypatch):
     enabled = dict(conn.execute("SELECT slug, enabled FROM sourceslug WHERE source = 'workable'"))
     conn.close()
     assert {s for s in rows if enabled[s]} == {"limited", "bad-gateway", "slow"}
+
+
+def test_migration_backfills_salaries_and_adds_min_salary(tmp_path, monkeypatch):
+    # Stored postings get their salary from raw first, then the description; one
+    # with neither stays null. Profiles gain the nullable min_salary column.
+    db_path, _ = _run_startup_with(
+        tmp_path,
+        monkeypatch,
+        """
+        INSERT INTO jobposting (id, source, source_id, url, title, description, raw) VALUES
+            (1, 'lever', 'a', 'u1', 't', '',
+             '{"salaryRange": {"min": 150000, "max": 170000, "currency": "USD", "interval": "per-year-salary"}}'),
+            (2, 'greenhouse', 'b', 'u2', 't', 'Salary range: $90,000 - $110,000', '{}'),
+            (3, 'greenhouse', 'c', 'u3', 't', 'Competitive pay.', NULL),
+            (4, 'greenhouse', 'd', 'u4', 't', 'Salary range: $70,000 - $80,000', 'not json');
+        """,
+    )
+    assert "min_salary" in _cols(db_path, "searchprofile")
+    conn = sqlite3.connect(db_path)
+    try:
+        rows = conn.execute(
+            "SELECT id, salary_min, salary_max, salary_currency, salary_period "
+            "FROM jobposting ORDER BY id"
+        ).fetchall()
+    finally:
+        conn.close()
+    assert rows == [
+        (1, 150000, 170000, "USD", "year"),
+        (2, 90000, 110000, "USD", "year"),
+        (3, None, None, None, None),
+        # Unreadable raw doesn't stop startup; the description still has it.
+        (4, 70000, 80000, "USD", "year"),
+    ]

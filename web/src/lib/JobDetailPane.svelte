@@ -10,6 +10,7 @@
 	import { draftCart } from '$lib/draftCart.svelte';
 	import Icon from '$lib/Icon.svelte';
 	import JobDescription from '$lib/JobDescription.svelte';
+	import SalaryField from '$lib/SalaryField.svelte';
 	import ScoreBreakdown from '$lib/ScoreBreakdown.svelte';
 	import StatusTrackingCard from '$lib/StatusTrackingCard.svelte';
 	import TailoredDraftCard from '$lib/TailoredDraftCard.svelte';
@@ -86,6 +87,7 @@
 				· ingested {relTime(j.ingested_at)}
 				{#if j.employment_type}· {j.employment_type}{/if}
 			</div>
+			<div class="d-salary"><SalaryField salary={j.salary} /></div>
 			<div class="d-actions">
 				<button
 					type="button"
@@ -190,6 +192,9 @@
 		color: var(--muted);
 		font-size: 13px;
 		margin-top: 8px;
+	}
+	.d-salary {
+		margin-top: 10px;
 	}
 	.d-actions {
 		margin-top: 12px;

@@ -85,6 +85,13 @@ class JobPosting(SQLModel, table=True):
     # reason: re-matching reads them without the raw payload. Null when the
     # source sends none, or the posting's raw was pruned before the column.
     countries: Optional[list[str]] = Field(default=None, sa_column=Column(JSON))
+    # The posting's stated pay range (``salary.posting_salary``): the source's
+    # structured pay data, else what the description says. All null when it
+    # states none; ``salary_min``/``salary_max`` are per ``salary_period``.
+    salary_min: Optional[float] = None
+    salary_max: Optional[float] = None
+    salary_currency: Optional[str] = None
+    salary_period: Optional[str] = None
 
     # Legacy columns ``filter_status`` / ``filter_reason``: always ``passed``
     # (only postings that pass the shared rules are stored, and the migration
@@ -293,6 +300,11 @@ class SearchProfile(SQLModel, table=True):
     # Empty means the US only. Drives the filter's location rule, at match time
     # per profile and, unioned over every profile, at scrape time. Edited at /search.
     markets: list[dict] = Field(default_factory=list, sa_column=Column(JSON))
+    # Lowest acceptable yearly salary in USD, or None to skip the rule. Matching
+    # drops a posting only when it states a USD salary whose top is below this;
+    # one with no salary, or one in another currency, is never dropped on it.
+    # Per profile, so people sharing an install don't see each other's.
+    min_salary: Optional[int] = None
     # Reference: skills extracted from the user's resume by the LLM. Not used by
     # the filter directly — surfaced in the UI so the user can see what informed
     # the recommendations.

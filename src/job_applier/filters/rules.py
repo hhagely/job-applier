@@ -17,6 +17,9 @@ over the stored postings; the verdict lands on that profile's JobProfileLink):
       workable from (for this profile) is one the profile needs sponsorship in.
   5. If the posting names an explicit US-state allow-list, the profile's home
      state must be in it. Skipped when no home state is configured.
+  5b. With a minimum salary (yearly USD) set, a posting whose stated USD
+      salary tops out below it, annualized, is dropped. No salary, another
+      currency, or a period with no safe yearly conversion is kept.
   6. Title must indicate one of the configured seniority terms.
   6b. Title must contain one of the configured title keywords (the job
       function, e.g. "project manager"). Skipped when none are configured.
@@ -29,8 +32,8 @@ Ambiguous postings (e.g. tech implied via short tokens only, exclusion mentioned
 in description with no positive signal) are marked `manual` so the user can
 decide rather than silently dropping.
 
-The title-keyword / seniority / required-tech / excluded-tech lists and the home
-state live on ``SearchProfile`` in the DB and are configurable through the
+The title-keyword / seniority / required-tech / excluded-tech lists, the home
+state, and the minimum salary live on ``SearchProfile`` in the DB and are configurable through the
 ``/search`` UI. Each profile is filtered by its own lists; only a profile with no
 criteria at all (or no profile row) falls back to ``_BUILTIN_DEFAULT`` so a fresh
 install still filters sanely. The home state is deliberately *not* part of the built-in
@@ -57,6 +60,7 @@ from job_applier.countries import (
     text_regions,
 )
 from job_applier.models.db import FilterStatus, SearchProfile
+from job_applier.salary import MIN_SALARY_CURRENCY, annualize, short_money
 
 
 def _alt_pattern(terms: list[str]) -> str:
@@ -149,6 +153,8 @@ class FilterConfig:
     # Countries the posting may be done from: the US first, then any the profile
     # added (``countries.markets_from_rows``).
     markets: tuple[Market, ...] = (US_MARKET,)
+    # Lowest acceptable yearly USD salary, or ``None`` to skip the rule.
+    min_salary: Optional[int] = None
 
     seniority_re: Optional[re.Pattern[str]] = None
     title_re: Optional[re.Pattern[str]] = None
@@ -168,6 +174,7 @@ def build_config(
     title_terms: Optional[list[str]] = None,
     home_state: Optional[str] = None,
     markets: tuple[Market, ...] = (US_MARKET,),
+    min_salary: Optional[int] = None,
 ) -> FilterConfig:
     seniority_re = (
         re.compile(rf"\b({_alt_pattern(seniority_terms)})\b", re.IGNORECASE)
@@ -213,6 +220,7 @@ def build_config(
         home_state=canonical_state,
         home_state_abbr=STATE_ABBREV_BY_NAME.get(canonical_state) if canonical_state else None,
         markets=markets,
+        min_salary=min_salary,
         seniority_re=seniority_re,
         title_re=title_re,
         required_long_re=required_long_re,
@@ -291,18 +299,20 @@ def config_for(profile: Optional[SearchProfile]) -> FilterConfig:
     markets = markets_from_rows(profile.markets)
     if not has_criteria(profile):
         # Fall back to the built-in role/tech defaults, but still honor the
-        # profile's home state and countries. Neither depends on the tech lists,
-        # and the onboarding wizard sets the state *before* any roles exist, so
-        # a fresh profile (empty lists) must not silently drop the state the
-        # user just chose.
+        # profile's home state, countries, and minimum salary. None depends on
+        # the tech lists, and the onboarding wizard sets the state *before* any
+        # roles exist, so a fresh profile (empty lists) must not silently drop
+        # the state the user just chose.
         canonical = _canonical_state(profile.home_state)
-        if canonical is None and markets == _BUILTIN_DEFAULT.markets:
+        min_salary = profile.min_salary
+        if canonical is None and markets == _BUILTIN_DEFAULT.markets and min_salary is None:
             return _BUILTIN_DEFAULT
         return replace(
             _BUILTIN_DEFAULT,
             home_state=canonical,
             home_state_abbr=STATE_ABBREV_BY_NAME.get(canonical) if canonical else None,
             markets=markets,
+            min_salary=min_salary,
         )
     return build_config(
         role_titles=profile.role_titles,
@@ -312,6 +322,7 @@ def config_for(profile: Optional[SearchProfile]) -> FilterConfig:
         excluded_tech=profile.excluded_tech,
         home_state=profile.home_state,
         markets=markets,
+        min_salary=profile.min_salary,
     )
 
 
@@ -720,9 +731,27 @@ def evaluate_shared(
     return FilterResult(FilterStatus.passed)
 
 
+def _below_min_salary(raw: RawJob, cfg: FilterConfig) -> Optional[str]:
+    """The drop reason when the posting's salary tops out below the profile's
+    yearly USD minimum, else ``None``. Never a guess: no minimum, no salary, no
+    stated top, another currency, or a period with no safe yearly conversion
+    all keep the posting. The top of the range is what's compared, so a range
+    that reaches the minimum stays."""
+    salary, minimum = raw.salary, cfg.min_salary
+    if not minimum or salary is None or salary.currency != MIN_SALARY_CURRENCY:
+        return None
+    top = annualize(salary.max, salary.period)
+    if top is None or top >= minimum:
+        return None
+    stated = short_money(top, salary.currency)
+    if salary.period != "year":
+        stated += f" a year ({short_money(salary.max or 0, salary.currency)}/{salary.period})"
+    return f"salary max {stated} below your {short_money(minimum, MIN_SALARY_CURRENCY)} minimum"
+
+
 def evaluate_profile(raw: RawJob, config: Optional[FilterConfig] = None) -> FilterResult:
     """One profile's personal rules (its countries and visa sponsorship,
-    home-state allow-list, seniority, title keywords, excluded and required
+    home-state allow-list, minimum salary, seniority, title keywords, excluded and required
     tech) on a posting that already passed ``evaluate_shared``.
     Applied per profile by ``matching``, against the stored posting."""
     cfg = config or _BUILTIN_DEFAULT
@@ -751,6 +780,10 @@ def evaluate_profile(raw: RawJob, config: Optional[FilterConfig] = None) -> Filt
         return FilterResult(
             FilterStatus.dropped, f"state allow-list excludes {cfg.home_state}"
         )
+
+    # 5b. Minimum salary: only a stated USD salary whose top is below it.
+    if salary_reason := _below_min_salary(raw, cfg):
+        return FilterResult(FilterStatus.dropped, salary_reason)
 
     # 6. Seniority (configurable)
     if cfg.seniority_re is not None and not cfg.seniority_re.search(title):

@@ -86,3 +86,16 @@ def test_format_diagnostic_renders_without_error():
     report = format_diagnostic(diag)
     assert "Filter diagnostic" in report
     assert "good" in report
+
+
+def test_diagnose_counts_minimum_salary_drops():
+    # Adapters don't set RawJob.salary (ingest parses it); the diagnostic must,
+    # or a profile's minimum would never show up in its report.
+    from dataclasses import replace
+
+    low = replace(_passing(), description="TypeScript and React. Salary range: $90,000 - $110,000")
+    cfg = replace(_BUILTIN_DEFAULT, min_salary=150000)
+    diag = diagnose_filter(sources=[_StubSource("good", [low])], filter_config=cfg)
+    assert diag.by_source["good"] == {
+        "dropped:salary max $110k below your $150k minimum": 1
+    }

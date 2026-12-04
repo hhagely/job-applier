@@ -182,10 +182,12 @@ def test_clone_copies_criteria_and_its_own_copy_of_the_resume(session):
     src = profiles.load_or_create_profile(session)
     src.required_tech = ["rust"]
     src.home_state = "Missouri"
+    src.min_salary = 140000
     session.commit()
     clone = profiles.create_profile(session, name="Copy", clone_from=src.id)
     assert clone.required_tech == ["rust"]
     assert clone.home_state == "Missouri"
+    assert clone.min_salary == 140000
     assert clone.is_active is False
     # Its own row (profiles never share one), pointing at the same PDF.
     copy = profiles.owned_resume(session, clone.id, clone.resume_id)
