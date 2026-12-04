@@ -459,3 +459,11 @@ def test_min_salary_drops_only_for_the_profile_that_set_it(fresh_db):
         assert s.get(JobProfileLink, (low, picky)).filter_reason == (
             "salary max $120k below your $150k minimum"
         )
+
+
+def test_min_salary_applies_to_a_profile_on_the_built_in_defaults(fresh_db):
+    # No title keywords, seniority, or required tech: config_for's fallback path.
+    p = _profile(fresh_db, "Fresh", min_salary=150000)
+    (low,) = _store(fresh_db, _raw(1, description="TypeScript. Salary range: $100,000 - $120,000"))
+    matching.match_profile(p)
+    assert _verdicts(fresh_db, p) == {low: FilterStatus.dropped}

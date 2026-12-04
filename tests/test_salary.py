@@ -5,8 +5,9 @@ from __future__ import annotations
 
 import pytest
 
-from job_applier.filters import build_config, evaluate_profile
-from job_applier.models.db import FilterStatus
+from job_applier.filters import build_config, config_for, evaluate_profile
+from job_applier.filters.rules import _BUILTIN_DEFAULT
+from job_applier.models.db import FilterStatus, SearchProfile
 from job_applier.salary import (
     Salary,
     annualize,
@@ -187,6 +188,12 @@ def test_never_drops_on_a_guess_or_an_overlap(salary):
 def test_hourly_pay_is_annualized_before_comparing():
     reason = below_minimum(Salary(25, 30, "USD", "hour"), 150000)
     assert reason == "salary max $62.4k a year ($30/hour) below your $150k minimum"
+
+
+def test_a_profile_without_criteria_still_carries_its_minimum():
+    # The built-in-defaults fallback (fresh / onboarding profile) must not lose it.
+    assert config_for(SearchProfile(min_salary=150000)).min_salary == 150000
+    assert config_for(SearchProfile()) is _BUILTIN_DEFAULT
 
 
 def test_no_minimum_keeps_everything():
