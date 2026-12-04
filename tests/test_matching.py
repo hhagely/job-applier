@@ -434,3 +434,28 @@ def test_one_profiles_matching_failure_does_not_stop_the_others(fresh_db, monkey
     assert set(out) == {b}
     assert _verdicts(fresh_db, b) == {job: FilterStatus.passed}
     assert _verdicts(fresh_db, a) == {}  # unlinked, so the next run retries it
+
+
+def test_min_salary_drops_only_for_the_profile_that_set_it(fresh_db):
+    picky = _profile(fresh_db, "Picky", min_salary=150000, **TS)
+    other = _profile(fresh_db, "Other", **TS)
+    low, high, unlisted = _store(
+        fresh_db,
+        _raw(1, description="TypeScript. Salary range: $100,000 - $120,000"),
+        _raw(2, title="Senior Platform Engineer", description="TypeScript. Salary range: $140,000 - $170,000"),
+        _raw(3, title="Senior Web Engineer"),
+    )
+    with Session(fresh_db) as s:
+        stored = s.get(JobPosting, low)
+        assert (stored.salary_min, stored.salary_max, stored.salary_currency, stored.salary_period) == (
+            100000, 120000, "USD", "year"
+        )
+    matching.match_all_profiles()
+    assert _verdicts(fresh_db, picky) == {
+        low: FilterStatus.dropped, high: FilterStatus.passed, unlisted: FilterStatus.passed
+    }
+    assert set(_verdicts(fresh_db, other).values()) == {FilterStatus.passed}
+    with Session(fresh_db) as s:
+        assert s.get(JobProfileLink, (low, picky)).filter_reason == (
+            "salary max $120k below your $150k minimum"
+        )

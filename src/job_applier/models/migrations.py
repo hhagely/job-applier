@@ -20,6 +20,7 @@ from job_applier.contracts import BOARD_GONE_ERRORS
 from job_applier.countries import posting_countries
 from job_applier.models.db import engine
 from job_applier.models.scoping import _active_profile_id_from, _insert_default_profile
+from job_applier.salary import posting_salary
 
 
 def run() -> None:
@@ -42,6 +43,7 @@ def run() -> None:
     # After every helper that adds a profile_id column.
     _ensure_profile_owner_required()
     _ensure_countries_column()
+    _ensure_salary_columns()
     _fix_stated_workplace_remote()
     _reenable_boards_disabled_by_transient_errors()
 
@@ -537,6 +539,44 @@ def _ensure_countries_column() -> None:
         if updates:
             conn.exec_driver_sql(
                 "UPDATE jobposting SET countries = ? WHERE id = ?", updates
+            )
+        conn.commit()
+
+
+def _ensure_salary_columns() -> None:
+    """``jobposting.salary_*`` and ``searchprofile.min_salary``.
+
+    One-time backfill of the posting salaries, gated on the columns: parsed from
+    each stored ``raw`` and description, as ingest does for new postings. A
+    pruned posting (both cleared) has nothing to read and stays null.
+    """
+    with engine().connect() as conn:
+        if "min_salary" not in _table_cols(conn, "searchprofile"):
+            conn.exec_driver_sql("ALTER TABLE searchprofile ADD COLUMN min_salary INTEGER")
+            conn.commit()
+        if "salary_max" in _table_cols(conn, "jobposting"):
+            return
+        _begin(conn)
+        conn.exec_driver_sql("ALTER TABLE jobposting ADD COLUMN salary_min FLOAT")
+        conn.exec_driver_sql("ALTER TABLE jobposting ADD COLUMN salary_max FLOAT")
+        conn.exec_driver_sql("ALTER TABLE jobposting ADD COLUMN salary_currency VARCHAR")
+        conn.exec_driver_sql("ALTER TABLE jobposting ADD COLUMN salary_period VARCHAR")
+        updates = []
+        for job_id, source, raw, description in conn.exec_driver_sql(
+            "SELECT id, source, raw, description FROM jobposting"
+        ):
+            try:
+                payload = json.loads(raw) if isinstance(raw, str) else raw
+            except ValueError:
+                payload = None
+            found = posting_salary(source, payload, description)
+            if found:
+                updates.append((found.min, found.max, found.currency, found.period, job_id))
+        if updates:
+            conn.exec_driver_sql(
+                "UPDATE jobposting SET salary_min = ?, salary_max = ?, "
+                "salary_currency = ?, salary_period = ? WHERE id = ?",
+                updates,
             )
         conn.commit()
 

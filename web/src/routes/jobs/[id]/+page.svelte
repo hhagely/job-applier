@@ -7,6 +7,7 @@
 	import StatusTrackingCard from '$lib/StatusTrackingCard.svelte';
 	import ScoreBreakdown from '$lib/ScoreBreakdown.svelte';
 	import JobDescription from '$lib/JobDescription.svelte';
+	import SalaryField from '$lib/SalaryField.svelte';
 	import Icon from '$lib/Icon.svelte';
 	import { sourceInfo } from '$lib/sources';
 
@@ -31,6 +32,7 @@
 			{#if job.location}· {job.location}{/if}
 			{#if job.employment_type}· {job.employment_type}{/if}
 		</div>
+		<div class="salary-row"><SalaryField salary={job.salary} /></div>
 	</div>
 	<div class="vh-actions">
 		<a class="btn ghost" href="/">← Queue</a>
@@ -132,6 +134,9 @@
 </div>
 
 <style>
+	.salary-row {
+		margin-top: 10px;
+	}
 	.det {
 		margin-top: 14px;
 		border-top: 1px solid var(--border);

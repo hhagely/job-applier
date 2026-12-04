@@ -269,6 +269,7 @@ def ingest_one(
                 duplicate_of = candidate_id
                 break
 
+    salary = raw.salary or raw.parse_salary()
     posting = JobPosting(
         source=raw.source,
         source_id=raw.source_id,
@@ -286,6 +287,10 @@ def ingest_one(
         raw=raw.raw,
         tags=list(raw.tags),
         countries=list(raw.countries) or None,
+        salary_min=salary.min if salary else None,
+        salary_max=salary.max if salary else None,
+        salary_currency=salary.currency if salary else None,
+        salary_period=salary.period if salary else None,
         company_id=company_id,
     )
     if duplicate_of is not None:

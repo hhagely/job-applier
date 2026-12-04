@@ -388,6 +388,25 @@ def test_put_profile_markets_normalize_and_survive_an_omitting_put(client):
     assert c.put("/api/search-profile", json={**base, "markets": []}).json()["markets"] == []
 
 
+def test_put_profile_min_salary_keeps_on_omit_clears_on_null_and_rematches(client, rematches):
+    c, _ = client
+    base = {"seniority_terms": ["senior"], "required_tech": ["typescript"]}
+    body = c.put("/api/search-profile", json={**base, "min_salary": 150000}).json()
+    assert body["min_salary"] == 150000
+    assert rematches == [body["id"]]
+
+    # Accepting AI suggestions (no field) must not wipe it; an explicit null clears it.
+    assert c.put("/api/search-profile", json=base).json()["min_salary"] == 150000
+    assert c.put("/api/search-profile", json={**base, "min_salary": None}).json()["min_salary"] is None
+    assert len(rematches) == 3
+
+
+def test_put_profile_rejects_a_negative_min_salary(client):
+    c, _ = client
+    resp = c.put("/api/search-profile", json={"min_salary": -1})
+    assert resp.status_code == 422
+
+
 def test_put_profile_rejects_unknown_country(client):
     c, _ = client
     resp = c.put(

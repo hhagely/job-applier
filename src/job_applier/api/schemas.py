@@ -118,6 +118,17 @@ class StatusCountsOut(BaseModel):
     total: int
 
 
+class SalaryOut(BaseModel):
+    """A posting's stated pay range: ``min``/``max`` in ``currency`` per
+    ``period`` (``year``, ``month``, ``week``, ``day``, ``hour``). Either bound
+    may be missing when the source gave only one."""
+
+    min: Optional[float] = None
+    max: Optional[float] = None
+    currency: str
+    period: str
+
+
 class JobOut(BaseModel):
     id: int
     source: str
@@ -135,6 +146,8 @@ class JobOut(BaseModel):
     score: Optional[ScoreOut]
     application: Optional[ApplicationOut]
     duplicate_of: Optional[int] = None
+    # None when the posting states no salary we could read.
+    salary: Optional[SalaryOut] = None
 
 
 class OtherProfileStatus(BaseModel):
@@ -265,6 +278,10 @@ class SearchProfileBody(BaseModel):
     # PUT leaves them as they are, so a caller that predates them (the legacy
     # /suggest-roles command, the recommendations accept) can't wipe them.
     markets: Optional[list[MarketBody]] = None
+    # Lowest acceptable yearly salary in USD; None turns the rule off. Omitted on
+    # a PUT leaves it as it is (same reason as ``markets``), so only an explicit
+    # null clears it.
+    min_salary: Optional[int] = Field(default=None, ge=0, le=10_000_000)
 
 
 class SearchProfileOut(SearchProfileBody):

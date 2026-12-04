@@ -22,7 +22,7 @@ vi.mock('$lib/api', async (importOriginal) => ({
 import { ApiError } from '$lib/api';
 import { actions } from './+page.server';
 
-type Failure = { status: number; data: { profileError: string } };
+type Failure = { status: number; data: { profileError?: string; error?: string } };
 
 function event(form: Record<string, string> = {}): RequestEvent {
 	const fd = new FormData();
@@ -160,6 +160,26 @@ describe('title keywords', () => {
 		api.saveSearchProfile.mockReset();
 		await run('save', {});
 		expect(saved().markets).toBeUndefined();
+	});
+
+	it('save reads the minimum salary: a number, blank clears it, absent leaves it', async () => {
+		await run('save', { min_salary: '$150,000' });
+		expect(saved().min_salary).toBe(150000);
+
+		api.saveSearchProfile.mockReset();
+		await run('save', { min_salary: '  ' });
+		expect(saved().min_salary).toBeNull();
+
+		api.saveSearchProfile.mockReset();
+		await run('save', {});
+		expect(saved().min_salary).toBeUndefined();
+	});
+
+	it('save refuses a minimum salary that is not a whole dollar amount', async () => {
+		const r = (await run('save', { min_salary: '150k' })) as Failure;
+		expect(r.status).toBe(400);
+		expect(r.data.error).toContain('Minimum salary');
+		expect(api.saveSearchProfile).not.toHaveBeenCalled();
 	});
 
 	describe('acceptDraft', () => {

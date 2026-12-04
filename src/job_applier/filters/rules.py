@@ -57,6 +57,7 @@ from job_applier.countries import (
     text_regions,
 )
 from job_applier.models.db import FilterStatus, SearchProfile
+from job_applier.salary import below_minimum
 
 
 def _alt_pattern(terms: list[str]) -> str:
@@ -149,6 +150,8 @@ class FilterConfig:
     # Countries the posting may be done from: the US first, then any the profile
     # added (``countries.markets_from_rows``).
     markets: tuple[Market, ...] = (US_MARKET,)
+    # Lowest acceptable yearly USD salary, or ``None`` to skip the rule.
+    min_salary: Optional[int] = None
 
     seniority_re: Optional[re.Pattern[str]] = None
     title_re: Optional[re.Pattern[str]] = None
@@ -168,6 +171,7 @@ def build_config(
     title_terms: Optional[list[str]] = None,
     home_state: Optional[str] = None,
     markets: tuple[Market, ...] = (US_MARKET,),
+    min_salary: Optional[int] = None,
 ) -> FilterConfig:
     seniority_re = (
         re.compile(rf"\b({_alt_pattern(seniority_terms)})\b", re.IGNORECASE)
@@ -213,6 +217,7 @@ def build_config(
         home_state=canonical_state,
         home_state_abbr=STATE_ABBREV_BY_NAME.get(canonical_state) if canonical_state else None,
         markets=markets,
+        min_salary=min_salary or None,
         seniority_re=seniority_re,
         title_re=title_re,
         required_long_re=required_long_re,
@@ -291,18 +296,20 @@ def config_for(profile: Optional[SearchProfile]) -> FilterConfig:
     markets = markets_from_rows(profile.markets)
     if not has_criteria(profile):
         # Fall back to the built-in role/tech defaults, but still honor the
-        # profile's home state and countries. Neither depends on the tech lists,
-        # and the onboarding wizard sets the state *before* any roles exist, so
-        # a fresh profile (empty lists) must not silently drop the state the
-        # user just chose.
+        # profile's home state, countries, and minimum salary. None depends on
+        # the tech lists, and the onboarding wizard sets the state *before* any
+        # roles exist, so a fresh profile (empty lists) must not silently drop
+        # the state the user just chose.
         canonical = _canonical_state(profile.home_state)
-        if canonical is None and markets == _BUILTIN_DEFAULT.markets:
+        min_salary = profile.min_salary or None
+        if canonical is None and markets == _BUILTIN_DEFAULT.markets and min_salary is None:
             return _BUILTIN_DEFAULT
         return replace(
             _BUILTIN_DEFAULT,
             home_state=canonical,
             home_state_abbr=STATE_ABBREV_BY_NAME.get(canonical) if canonical else None,
             markets=markets,
+            min_salary=min_salary,
         )
     return build_config(
         role_titles=profile.role_titles,
@@ -312,6 +319,7 @@ def config_for(profile: Optional[SearchProfile]) -> FilterConfig:
         excluded_tech=profile.excluded_tech,
         home_state=profile.home_state,
         markets=markets,
+        min_salary=profile.min_salary,
     )
 
 
@@ -722,7 +730,7 @@ def evaluate_shared(
 
 def evaluate_profile(raw: RawJob, config: Optional[FilterConfig] = None) -> FilterResult:
     """One profile's personal rules (its countries and visa sponsorship,
-    home-state allow-list, seniority, title keywords, excluded and required
+    home-state allow-list, minimum salary, seniority, title keywords, excluded and required
     tech) on a posting that already passed ``evaluate_shared``.
     Applied per profile by ``matching``, against the stored posting."""
     cfg = config or _BUILTIN_DEFAULT
@@ -751,6 +759,10 @@ def evaluate_profile(raw: RawJob, config: Optional[FilterConfig] = None) -> Filt
         return FilterResult(
             FilterStatus.dropped, f"state allow-list excludes {cfg.home_state}"
         )
+
+    # 5b. Minimum salary: only a stated USD salary whose top is below it.
+    if salary_reason := below_minimum(raw.salary, cfg.min_salary):
+        return FilterResult(FilterStatus.dropped, salary_reason)
 
     # 6. Seniority (configurable)
     if cfg.seniority_re is not None and not cfg.seniority_re.search(title):

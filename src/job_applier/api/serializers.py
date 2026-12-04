@@ -12,7 +12,7 @@ from typing import Optional, overload
 from sqlmodel import Session, select
 
 from job_applier import profiles
-from job_applier.api.schemas import ApplicationOut, CompanyOut, JobOut, ScoreOut
+from job_applier.api.schemas import ApplicationOut, CompanyOut, JobOut, SalaryOut, ScoreOut
 from job_applier.models.db import (
     Application,
     Company,
@@ -21,6 +21,7 @@ from job_applier.models.db import (
     MatchScoreHistory,
     Resume,
 )
+from job_applier.salary import stored_salary
 
 
 @overload
@@ -130,4 +131,14 @@ def job_summary(
         ),
         application=application_out(j.application),
         duplicate_of=j.duplicate_of,
+        salary=salary_out(j),
+    )
+
+
+def salary_out(j: JobPosting) -> Optional[SalaryOut]:
+    found = stored_salary(j)
+    if found is None:
+        return None
+    return SalaryOut(
+        min=found.min, max=found.max, currency=found.currency, period=found.period
     )
