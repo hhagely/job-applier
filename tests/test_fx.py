@@ -8,6 +8,7 @@ import json
 
 import httpx
 import pytest
+from sqlalchemy.exc import OperationalError
 from sqlmodel import Session, select
 
 from job_applier import fx, ingest, matching
@@ -81,6 +82,20 @@ def test_a_failed_fetch_keeps_the_last_good_rates(fresh_db, monkeypatch, downloa
         monkeypatch.setattr(fx, "_download", lambda: "<html>maintenance</html>")
     else:
         monkeypatch.setattr(fx, "_download", lambda: (_ for _ in ()).throw(httpx.ConnectError("x")))
+    assert fx.refresh_rates() is False
+    assert _rates(fresh_db) == ("2026-12-03", fx.parse_ecb(FEED)[1])
+
+
+def test_a_failed_store_keeps_the_last_good_rates(fresh_db, monkeypatch):
+    monkeypatch.setattr(fx, "_download", lambda: FEED)
+    fx.refresh_rates()
+    newer = FEED.replace("2026-12-03", "2026-12-04").replace("rate='0.8583'", "rate='0.9'")
+    monkeypatch.setattr(fx, "_download", lambda: newer)
+
+    def locked(*_a, **_k):
+        raise OperationalError("UPDATE", {}, Exception("database is locked"))
+
+    monkeypatch.setattr(fx, "set_setting", locked)
     assert fx.refresh_rates() is False
     assert _rates(fresh_db) == ("2026-12-03", fx.parse_ecb(FEED)[1])
 
