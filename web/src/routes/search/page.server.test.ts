@@ -176,9 +176,11 @@ describe('title keywords', () => {
 	});
 
 	it('save refuses a minimum salary that is not a whole dollar amount', async () => {
-		const r = (await run('save', { min_salary: '150k' })) as Failure;
-		expect(r.status).toBe(400);
-		expect(r.data.error).toContain('Minimum salary');
+		for (const bad of ['150k', '9'.repeat(400)]) {
+			const r = (await run('save', { min_salary: bad })) as Failure;
+			expect(r.status).toBe(400);
+			expect(r.data.error).toContain('Minimum salary');
+		}
 		expect(api.saveSearchProfile).not.toHaveBeenCalled();
 	});
 

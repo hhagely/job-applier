@@ -16,11 +16,12 @@ const PERIOD_SUFFIX: Record<Salary['period'], string> = {
 	hour: '/hr'
 };
 
-/** `$150k`, `£42.5k`, `$31.20`: thousands are shortened, smaller amounts keep cents. */
+/** `$150k`, `£42.5k`, `$31.20`: thousands are shortened, smaller amounts keep cents.
+ *  Rounds before choosing the format, so 53,040 is `$53k`, not `$53.0k`. */
 export function formatAmount(value: number, currency: string): string {
 	const symbol = SYMBOLS[currency] ?? `${currency} `;
 	if (value >= 1000) {
-		const k = value / 1000;
+		const k = Math.round(value / 100) / 10;
 		const digits = Number.isInteger(k) || k >= 100 ? 0 : 1;
 		return `${symbol}${k.toFixed(digits)}k`;
 	}

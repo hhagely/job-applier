@@ -346,7 +346,7 @@ export interface SearchProfileBody {
 	home_state?: string | null;
 	/** Countries searched besides the US. Omitted leaves them as they are; [] clears them. */
 	markets?: Market[];
-	/** Yearly USD minimum. Omitted leaves it as it is; null clears it. */
+	/** Yearly USD minimum. Omitted leaves it as it is; null (or 0) clears it. */
 	min_salary?: number | null;
 }
 

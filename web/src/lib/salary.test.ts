@@ -24,6 +24,10 @@ describe('formatSalary', () => {
 		expect(formatSalary({ min: 75, max: 75, currency: 'USD', period: 'hour' })).toBe('$75/hr');
 	});
 
+	it('rounds before choosing between whole and one-decimal thousands', () => {
+		expect(formatSalary({ min: 53040, max: 53040, currency: 'USD', period: 'year' })).toBe('$53k/yr');
+	});
+
 	it('handles one-sided ranges and unknown currencies', () => {
 		expect(formatSalary({ min: 120000, max: null, currency: 'USD', period: 'year' })).toBe(
 			'From $120k/yr'

@@ -40,12 +40,15 @@ function readMarkets(raw: FormDataEntryValue | null): Market[] | undefined {
 
 // The minimum-salary input: blank clears it (null), a field the form didn't post
 // leaves it as it is (undefined), and anything that isn't a whole, non-negative
-// dollar amount is rejected (NaN) so the action can say so.
+// dollar amount is rejected (NaN) so the action can say so. That includes a digit
+// string too long for a safe integer: JSON would turn Infinity into null, quietly
+// clearing the minimum.
 function readMinSalary(raw: FormDataEntryValue | null): number | null | undefined {
 	if (typeof raw !== 'string') return undefined;
 	const cleaned = raw.replace(/[$,\s]/g, '');
 	if (!cleaned) return null;
-	return /^\d+$/.test(cleaned) ? Number(cleaned) : NaN;
+	const value = Number(cleaned);
+	return /^\d+$/.test(cleaned) && Number.isSafeInteger(value) ? value : NaN;
 }
 
 function readProfile(form: FormData): SearchProfileBody {
