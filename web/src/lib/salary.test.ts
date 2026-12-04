@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatSalary } from './salary';
+import { formatAmount, formatSalary } from './salary';
 
 describe('formatSalary', () => {
 	it('says "Not listed" when there is no salary', () => {
@@ -32,8 +32,22 @@ describe('formatSalary', () => {
 		expect(formatSalary({ min: 120000, max: null, currency: 'USD', period: 'year' })).toBe(
 			'From $120k/yr'
 		);
-		expect(formatSalary({ min: null, max: 9000, currency: 'HKD', period: 'month' })).toBe(
-			'Up to HKD 9k/mo'
+		expect(formatSalary({ min: null, max: 9000, currency: 'CHF', period: 'month' })).toBe(
+			'Up to CHF 9k/mo'
+		);
+	});
+
+	it('shortens millions and shows symbols for currencies beyond USD/GBP/EUR', () => {
+		expect(formatSalary({ min: 9000000, max: 12000000, currency: 'JPY', period: 'year' })).toBe(
+			'JPY 9M – JPY 12M/yr'
+		);
+		expect(formatSalary({ min: 3000000, max: 4500000, currency: 'INR', period: 'year' })).toBe(
+			'₹3M – ₹4.5M/yr'
+		);
+		// Halves round up, as the backend's short_money does.
+		expect(formatAmount(1250000, 'INR')).toBe('₹1.3M');
+		expect(formatSalary({ min: 140000, max: 160000, currency: 'NZD', period: 'year' })).toBe(
+			'NZ$140k – NZ$160k/yr'
 		);
 	});
 });

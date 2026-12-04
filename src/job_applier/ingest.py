@@ -33,7 +33,7 @@ from job_applier.dedupe import (
     normalize_company,
     normalize_title,
 )
-from job_applier import matching, profiles
+from job_applier import fx, matching, profiles
 from job_applier.countries import US_MARKET, Market
 from job_applier.filters import config_for, evaluate_shared, union_markets, union_title_config
 from job_applier.maintenance import (
@@ -427,6 +427,10 @@ def run_ingest(
             caches.new_ids = new_ids
         if progress_cb is not None:
             progress_cb(i + 1, total, source.name, stats)
+
+    # Today's exchange rates for the minimum-salary rule, before matching uses
+    # them. No session is open; a failed fetch keeps the stored rates.
+    fx.refresh_rates()
 
     # Every posting is committed by now; housekeeping that loses a lock race
     # mustn't turn a stored scrape into a failed one. Unmatched postings stay

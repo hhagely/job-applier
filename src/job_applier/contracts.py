@@ -73,6 +73,13 @@ MIN_GHOSTED_AFTER_DAYS = 7
 MAX_GHOSTED_AFTER_DAYS = 365
 
 
+# ---- AppSetting key for exchange rates (see ``job_applier.fx``) ------------
+
+#: The ECB daily reference rates as JSON ``{"date": ..., "usd_per": {code: rate}}``,
+#: refreshed by each scrape. Install-wide: every profile's minimum is in USD.
+FX_RATES_KEY = "fx_rates"
+
+
 # ---- AppSetting keys for backups (see ``job_applier.backup``) ---------------
 #
 # Install-wide, not per profile: they describe this machine (a folder path from
