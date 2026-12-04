@@ -90,6 +90,13 @@
 		if (c.resumes !== undefined) parts.push(`${c.resumes} resume${c.resumes === 1 ? '' : 's'}`);
 		return parts.join(' · ');
 	}
+
+	// A backup of a fresh install (no jobs, no resumes) restores nothing worth
+	// having, and looks like any other row, so it's flagged before it's picked by
+	// mistake. Only counts the manifest states: a missing count isn't zero.
+	function isEmpty(b: Backup): boolean {
+		return b.counts.jobs === 0 && (b.counts.resumes ?? 0) === 0;
+	}
 </script>
 
 <div class="card">
@@ -207,6 +214,7 @@
 								<div class="b-t">
 									{when(b.created_at)}
 									<span class="pill">{KIND_LABEL[b.kind]}</span>
+									{#if !b.error && isEmpty(b)}<span class="pill empty">Empty</span>{/if}
 								</div>
 								<div class="sr-d mono">
 									{b.filename} · {size(b.size_bytes)}{#if !b.error && contents(b)}
@@ -279,6 +287,12 @@
 			Everything on this computer (jobs, statuses, scores, resumes, and drafts for every profile)
 			will be replaced with the backup from <strong>{when(pending.created_at)}</strong>{#if pending.app_version}{' '}(job-applier {pending.app_version}){/if}{#if contents(pending)}: {contents(pending)}{/if}.
 		</p>
+		{#if isEmpty(pending)}
+			<p class="empty-warn">
+				<strong>This backup is empty</strong>: it has no jobs and no resumes, so restoring it leaves
+				you with a blank app. Check that you picked the right file.
+			</p>
+		{/if}
 		<p>Your current data is saved to the backup folder first, so you can undo this by restoring that copy.</p>
 	{/if}
 </ConfirmDialog>
@@ -360,6 +374,14 @@
 	}
 	.b-main .sr-d {
 		overflow-wrap: anywhere;
+	}
+	.pill.empty {
+		color: var(--warn);
+		background: var(--good-soft);
+		border-color: color-mix(in oklch, var(--warn) 40%, transparent);
+	}
+	.empty-warn {
+		color: var(--warn);
 	}
 	.b-t {
 		display: flex;
