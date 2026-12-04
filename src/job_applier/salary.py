@@ -176,12 +176,38 @@ _ECB_CODES = (
 # Codes that may stand in for a symbol before a figure ("CHF 120,000"). PHP is
 # left out: "PHP 8" is far likelier the language than the peso (₱ is read).
 _CODE_SYMBOLS = _ECB_CODES.replace("|PHP", "")
+
+# The one list of currency symbols every pattern below is built from. A sign's
+# currency; ¥ is ``None``: yen or yuan, so it's read only when a code says which.
+_SIGN_CURRENCY: dict[str, Optional[str]] = {
+    "$": "USD", "£": "GBP", "€": "EUR", "¥": None, "₹": "INR", "₩": "KRW", "₪": "ILS", "₱": "PHP",
+}
+# Symbols that start with a letter, read only before a figure.
+_LETTER_SYMBOL_CURRENCY = {
+    "CA$": "CAD", "C$": "CAD", "AU$": "AUD", "A$": "AUD", "US$": "USD", "NZ$": "NZD",
+    "S$": "SGD", "HK$": "HKD", "MX$": "MXN", "R$": "BRL", "Rs": "INR", "Rs.": "INR",
+}
+# Any symbol or code's currency.
+_PREFIX_CURRENCY: dict[str, Optional[str]] = {
+    **_LETTER_SYMBOL_CURRENCY,
+    **_SIGN_CURRENCY,
+    **{code: code for code in _CODE_SYMBOLS.split("|")},
+}
+_SIGN_CLASS = re.escape("".join(_SIGN_CURRENCY))
+
+
+def _alternation(symbols: Any) -> str:
+    """``symbols`` as a regex alternation, longest first so "Rs." beats "Rs"."""
+    return "|".join(re.escape(sym) for sym in sorted(symbols, key=len, reverse=True))
+
+
 # A symbol, or a code standing in for one. Letter-led ones must not follow a
 # letter, so "SR$" or "PROJECTS 2024" isn't read as one.
 _CURRENCY = (
-    r"(?P<{n}>(?<![A-Za-z])(?:CA\$|C\$|AU\$|A\$|US\$|NZ\$|S\$|HK\$|MX\$|R\$|Rs\.?|"
-    + _CODE_SYMBOLS
-    + r")|\$|£|€|¥|₹|₩|₪|₱)"
+    r"(?P<{n}>(?<![A-Za-z])(?:"
+    + _alternation(_LETTER_SYMBOL_CURRENCY)
+    + "|" + _CODE_SYMBOLS
+    + r")|" + _alternation(_SIGN_CURRENCY) + ")"
 )
 # A figure in any common grouping. Only shapes money can't be confused in:
 # a dot or space before exactly three digits groups thousands ("70.000",
@@ -226,10 +252,10 @@ _SINGLE = re.compile(_LEAD_CODE + _figure(1) + _CODE_SUFFIX)
 # The currency written after the figures instead: "70.000 €", "600 000 SEK",
 # "60.000 € - 75.000 €". A trailing "$" isn't read ("150 000 $" is usually
 # Canadian, in French), nor "kr" (Swedish, Norwegian, or Danish).
-_POST_SYMBOLS = rf"€|£|₹|₩|₪|₱|¥|{_CODES}"
+_POST_SYMBOLS = _alternation(sym for sym in _SIGN_CURRENCY if sym != "$") + f"|{_CODES}"
 _POST = rf"\s?(?P<post>{_POST_SYMBOLS})(?![A-Za-z])"
 # Not right after a symbol or another figure: those are ``_RANGE``/``_SINGLE``'s.
-_BARE_START = r"(?<![\d.,$£€¥₹₩₪₱])"
+_BARE_START = rf"(?<![\d.,{_SIGN_CLASS}])"
 
 
 def _bare_figure(n: int) -> str:
@@ -257,7 +283,7 @@ _LAKH_UNIT = {"lpa": 100_000, "lakh": 100_000, "lac": 100_000, "crore": 10_000_0
 
 # Anything the patterns above could start from ("&" for escaped HTML).
 _MAY_HAVE_CURRENCY = re.compile(
-    rf"[$£€¥₹₩₪₱&]|\b(?:{_CODES}|Rs|LPA|lpa)\b|[Ll]akh|[Cc]rore|\b[Ll]acs?\b"
+    rf"[{_SIGN_CLASS}&]|\b(?:{_CODES}|Rs|LPA|lpa)\b|[Ll]akh|[Cc]rore|\b[Ll]acs?\b"
 )
 
 _PERIOD_AFTER = [
@@ -287,17 +313,6 @@ _PAY = re.compile(
     r"\b(?:salary|salaries|pay|compensation|base|wage|wages|rate|ote|earnings|band|range|ctc)\b",
     re.I,
 )
-
-# A symbol's currency. ¥ is ``None``: yen or yuan, so it's read only when a
-# code says which.
-_PREFIX_CURRENCY: dict[str, Optional[str]] = {
-    "CA$": "CAD", "C$": "CAD", "AU$": "AUD", "A$": "AUD", "US$": "USD", "$": "USD",
-    "£": "GBP", "€": "EUR", "NZ$": "NZD", "S$": "SGD", "HK$": "HKD", "MX$": "MXN",
-    "R$": "BRL", "₹": "INR", "₩": "KRW", "₪": "ILS", "₱": "PHP", "¥": None,
-    "Rs": "INR", "Rs.": "INR",
-    **{code: code for code in _CODE_SYMBOLS.split("|")},
-}
-
 
 def _plain_text(description: str) -> str:
     # Unescape twice: Greenhouse stores its HTML entity-escaped (&lt;div&gt;).
