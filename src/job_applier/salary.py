@@ -163,6 +163,7 @@ _PERIOD_AFTER = [
     ("year", re.compile(r"^\s*(?:/\s?(?:yr|year|annum)\b|per\s+(?:year|annum)|a\s+year|annually|annual)", re.I)),
     ("month", re.compile(r"^\s*(?:/\s?(?:mo|month)\b|per\s+month|a\s+month|monthly)", re.I)),
     ("week", re.compile(r"^\s*(?:/\s?(?:wk|week)\b|per\s+week|a\s+week|weekly)", re.I)),
+    ("day", re.compile(r"^\s*(?:/\s?day\b|per\s+day|a\s+day|daily)", re.I)),
 ]
 _HOURLY_BEFORE = re.compile(r"\bhourly\b|\bper hour\b", re.I)
 # Money that isn't pay, when it's named just before the figure.
@@ -170,6 +171,14 @@ _NOT_PAY = re.compile(
     r"\b(?:bonus|stipend|equity|401\s?\(?k\)?|reimburse\w*|allowance|credit|budget|"
     r"relocation|sign[\s-]?on|signing|referral|funding|raised|revenue|arr|valuation|"
     r"donat\w*|grant|tuition|wellness|perk|match\w*|contribut\w*)\b",
+    re.I,
+)
+# A non-pay word naming the figure right after it: "$20,000 - $40,000 relocation
+# package", "$10k - $20k signing bonus", "a $5,000 annual stipend". Only filler
+# may sit between, so "$150k - $180k plus bonus" still reads as a salary.
+_NOT_PAY_AFTER = re.compile(
+    r"\s*(?:(?:USD|CAD|AUD|GBP|EUR|in|of|a|an|annual|yearly|one[\s-]?time|total)\s+)*"
+    + _NOT_PAY.pattern,
     re.I,
 )
 _PAY = re.compile(
@@ -220,9 +229,23 @@ def _reads_as_pay(before: str, *, need_pay: bool) -> bool:
 
 
 def _candidate(
-    text: str, m: re.Match[str], lo: float, hi: float, *, explicit_only: bool
+    text: str,
+    m: re.Match[str],
+    lo: float,
+    hi: float,
+    *,
+    explicit_only: bool,
+    prev_end: int,
 ) -> Optional[Salary]:
-    if not _reads_as_pay(text[max(0, m.start() - 80) : m.start()], need_pay=explicit_only):
+    window = max(0, m.start() - 80)
+    if not _reads_as_pay(text[window : m.start()], need_pay=explicit_only):
+        return None
+    # A non-pay word right after the figure ("relocation package") rules it out
+    # only when no pay word introduced it since the previous figure: stripped
+    # tags put the next heading right after a real range ("Pay Range: $X - $Y
+    # Bonus: ..."), and that range is still pay.
+    introduced = _PAY.search(text, max(window, prev_end), m.start())
+    if introduced is None and _NOT_PAY_AFTER.match(text, m.end()):
         return None
     currency = m.group("code") or _PREFIX_CURRENCY[m.group("c1")]
     period = _period_for(text, m.start(), m.end(), hi)
@@ -259,7 +282,10 @@ def parse_salary_text(description: str) -> Optional[Salary]:
         k1, k2 = m.group("k1"), m.group("k2")
         lo = _amount(m.group("n1"), k1 or (k2 if float(m.group("n1").replace(",", "")) < 1000 else None))
         hi = _amount(m.group("n2"), k2)
-        cand = _candidate(text, m, lo, hi, explicit_only=lo < 1000 and not k1 and not k2)
+        prev_end = covered[-1][1] if covered else 0
+        cand = _candidate(
+            text, m, lo, hi, explicit_only=lo < 1000 and not k1 and not k2, prev_end=prev_end
+        )
         if cand:
             found.append(cand)
         covered.append(m.span())
@@ -267,7 +293,8 @@ def parse_salary_text(description: str) -> Optional[Salary]:
         if any(s <= m.start() < e for s, e in covered):
             continue
         value = _amount(m.group("n1"), m.group("k1"))
-        cand = _candidate(text, m, value, value, explicit_only=True)
+        prev_end = max((e for _, e in covered if e <= m.start()), default=0)
+        cand = _candidate(text, m, value, value, explicit_only=True, prev_end=prev_end)
         if cand:
             found.append(cand)
     return _combine(found)

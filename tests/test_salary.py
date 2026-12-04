@@ -92,6 +92,18 @@ def test_structured_data_wins_over_the_text():
             "Zone 1: $179,400 - $224,300 Zone 2: $171,600 - $214,500 Zone 3: $156,000 - $195,000",
             Salary(156000, 224300, "USD", "year"),
         ),
+        # A heading or perk right after a range a pay word introduced is still pay.
+        ("Pay Range: $199,000 - $265,000 Bonus: This role is bonus eligible",
+         Salary(199000, 265000, "USD", "year")),
+        ("Salary range $120,000 - $140,000 USD annual bonus eligible",
+         Salary(120000, 140000, "USD", "year")),
+        ("Salary $150,000 - $180,000 plus bonus and equity", Salary(150000, 180000, "USD", "year")),
+        # ...but a range named as a bonus right after it isn't folded in.
+        ("Salary $150k-$200k, plus $10k - $20k signing bonus", Salary(150000, 200000, "USD", "year")),
+        # Mixed periods are annualized into one yearly span (hourly x 2080)...
+        ("Salary: $120,000 - $140,000/yr. Contractors: $70/hr", Salary(120000, 145600, "USD", "year")),
+        # ...leaving out day rates, which have no safe yearly conversion.
+        ("Pay rate: $500 - $600/day or $60 - $70/hr", Salary(124800, 145600, "USD", "year")),
         # A 401k mention earlier doesn't hide a salary named after it.
         ("Benefits incl. 401k. Anticipated Base Salary Range $190,600 — $263,900 USD",
          Salary(190600, 263900, "USD", "year")),
@@ -111,6 +123,8 @@ def test_parses_salary_text(text, expected):
         "Monthly event credits ($1,200/yr).",
         "401(k) match of $2 for every $1, up to $15,000 annually.",
         "Signing bonus of $10,000 - $20,000.",
+        "We offer a $20,000 - $40,000 relocation package.",
+        "Enterprise customers, typically €20k–50k ARR, with around 60 renewals.",
         "Base pay $50 - $60.",  # too small to be yearly, and no period stated
     ],
 )
