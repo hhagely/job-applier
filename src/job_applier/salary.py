@@ -248,6 +248,9 @@ _LAKH = re.compile(
     + r"(?:\s*(?:-|–|—|to)\s*" + _LAKH_PREFIX + _LAKH_AMOUNT.format(n="n2") + r")?"
     + r"\s*(?P<unit>LPA|lpa|[Ll]akhs?|[Ll]acs?|[Cc]rores?|Cr)\b"
 )
+# A rupee marker before a lakh figure: without one (or "LPA"), "10 - 20 lakh"
+# could as well be users or customers, so it's read only after a pay word.
+_RUPEE_MARKED = re.compile(r"INR|Rs|₹")
 _LAKH_UNIT = {"lpa": 100_000, "lakh": 100_000, "lac": 100_000, "crore": 10_000_000, "cr": 10_000_000}
 
 # Anything the patterns above could start from ("&" for escaped HTML).
@@ -404,12 +407,13 @@ def parse_salary_text(description: str) -> Optional[Salary]:
     spans them all: the lowest minimum and the highest maximum in one currency,
     annualized when they're stated per different periods. That currency is USD
     when any range is in it (the minimum salary is in USD, and the US is always
-    searched), else the first one found.
+    searched), else the one stated first in the text.
     """
     if not _MAY_HAVE_CURRENCY.search(description):
         return None
     text = _plain_text(description)
-    found: list[Salary] = []
+    # (position, salary): the currency is taken from the earliest figure.
+    found: list[tuple[int, Salary]] = []
     covered: list[tuple[int, int]] = []
 
     def overlaps(m: re.Match[str]) -> bool:
@@ -427,12 +431,13 @@ def parse_salary_text(description: str) -> Optional[Salary]:
         # LPA is per year by name; a bare lakh figure is too, by convention
         # (Indian pay is stated as annual CTC) unless a period follows.
         period = "year" if unit == "lpa" else _period_for(text, m.start(), m.end(), hi) or "year"
+        marked = unit == "lpa" or _RUPEE_MARKED.match(m.group(0)) is not None
         cand = _candidate(
-            text, m, lo, hi, explicit_only=m.group("n2") is None, prev_end=prev_end(m),
-            currency="INR", period=period,
+            text, m, lo, hi, explicit_only=m.group("n2") is None or not marked,
+            prev_end=prev_end(m), currency="INR", period=period,
         )
         if cand:
-            found.append(cand)
+            found.append((m.start(), cand))
         covered.append(m.span())
     for pattern in (_RANGE, _RANGE_POST):
         for m in pattern.finditer(text):
@@ -445,7 +450,7 @@ def parse_salary_text(description: str) -> Optional[Salary]:
                 text, m, lo, hi, explicit_only=lo < 1000 and not k1 and not k2, prev_end=prev_end(m)
             )
             if cand:
-                found.append(cand)
+                found.append((m.start(), cand))
             covered.append(m.span())
     for pattern in (_SINGLE, _SINGLE_POST):
         for m in pattern.finditer(text):
@@ -454,8 +459,8 @@ def parse_salary_text(description: str) -> Optional[Salary]:
             value = _amount(m.group("n1"), m.group("k1"))
             cand = _candidate(text, m, value, value, explicit_only=True, prev_end=prev_end(m))
             if cand:
-                found.append(cand)
-    return _combine(found)
+                found.append((m.start(), cand))
+    return _combine([s for _, s in sorted(found, key=lambda f: f[0])])
 
 
 def _combine(found: list[Salary]) -> Optional[Salary]:

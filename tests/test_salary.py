@@ -359,11 +359,32 @@ def test_reads_european_grouping_trailing_currencies_and_lakhs(text, expected):
         "Salary: 45 000 - 55 000 kr per month",  # kr: SEK, NOK, or DKK
         "Teams of 50 - 100 people, founded 2015 - 2020",  # no currency at all
         "We have 2 lakh users",  # a lone lakh figure with no pay word
+        "Our app serves 1-2 crore users across India.",  # a bare lakh range is a count
+        "We have 10 - 20 lakh customers.",
         "Relocation: 5.000 € relocation package",  # a benefit, not pay
     ],
 )
 def test_figures_with_an_unclear_or_no_currency_are_not_read(text):
     assert parse_salary_text(text) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "Salary: €60.000 - €75.000. Our platform reaches 10 - 20 lakh learners.",
+            Salary(60000, 75000, "EUR", "year"),
+        ),
+        (
+            "Salary: £70,000 - £90,000. We serve 1-2 crore customers.",
+            Salary(70000, 90000, "GBP", "year"),
+        ),
+        # The trailing-currency range is stated first, so it names the currency.
+        ("Salary: 60.000 € - 75.000 €, or £50,000 - £65,000 in London", Salary(60000, 75000, "EUR", "year")),
+    ],
+)
+def test_the_currency_stated_first_in_the_text_wins(text, expected):
+    assert parse_salary_text(text) == expected
 
 
 def test_us_formatting_is_unchanged_by_the_new_groupings():
