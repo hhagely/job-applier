@@ -309,7 +309,9 @@ def test_a_yen_salary_is_converted_and_shown_in_millions():
 
 
 def test_short_money_shortens_millions():
-    assert short_money(1_250_000, "INR") == "₹1.2M"
+    # Halves round up, matching the frontend's formatAmount.
+    assert short_money(1_250_000, "INR") == "₹1.3M"
+    assert short_money(1_200_000, "INR") == "₹1.2M"
     assert short_money(12_000_000, "JPY") == "JPY 12M"
 
 

@@ -10,9 +10,10 @@ a benefit, or a funding round is discarded rather than guessed at.
 from __future__ import annotations
 
 import html
+import math
 import re
-from dataclasses import dataclass
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any, Optional
 
 # Yearly multipliers. ``day`` is a valid period too, kept for display, but has
@@ -61,13 +62,14 @@ def annualize(value: Optional[float], period: Optional[str]) -> Optional[float]:
 
 def short_money(value: float, currency: str) -> str:
     """``$150k`` / ``£42.5k`` / ``$31.20`` / ``JPY 9M`` for a drop reason.
-    Rounds before choosing the format, so $53,040 is ``$53k``, not ``$53.0k``."""
+    Rounds before choosing the format, so $53,040 is ``$53k``, not ``$53.0k``,
+    and rounds halves up, as the frontend's ``formatAmount`` does."""
     symbol = _SYMBOLS.get(currency, f"{currency} ")
     if value >= 1_000_000:
-        m = round(value / 1_000_000, 1)
+        m = math.floor(value / 100_000 + 0.5) / 10
         return f"{symbol}{m:.0f}M" if m == int(m) else f"{symbol}{m:.1f}M"
     if value >= 1000:
-        k = round(value / 1000, 1)
+        k = math.floor(value / 100 + 0.5) / 10
         return f"{symbol}{k:.0f}k" if k == int(k) or k >= 100 else f"{symbol}{k:.1f}k"
     return f"{symbol}{value:.0f}" if value == int(value) else f"{symbol}{value:.2f}"
 
@@ -514,7 +516,6 @@ SALARY_COLUMNS = tuple(salary_columns(None))
 
 #: The currency ``SearchProfile.min_salary`` is stated in.
 MIN_SALARY_CURRENCY = "USD"
-
 
 
 def to_usd(amount: float, currency: str, usd_rates: Mapping[str, float]) -> Optional[float]:
