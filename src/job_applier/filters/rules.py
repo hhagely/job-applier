@@ -17,6 +17,9 @@ over the stored postings; the verdict lands on that profile's JobProfileLink):
       workable from (for this profile) is one the profile needs sponsorship in.
   5. If the posting names an explicit US-state allow-list, the profile's home
      state must be in it. Skipped when no home state is configured.
+  5b. With a minimum salary (yearly USD) set, a posting whose stated USD
+      salary tops out below it, annualized, is dropped. No salary, another
+      currency, or a period with no safe yearly conversion is kept.
   6. Title must indicate one of the configured seniority terms.
   6b. Title must contain one of the configured title keywords (the job
       function, e.g. "project manager"). Skipped when none are configured.
@@ -29,8 +32,8 @@ Ambiguous postings (e.g. tech implied via short tokens only, exclusion mentioned
 in description with no positive signal) are marked `manual` so the user can
 decide rather than silently dropping.
 
-The title-keyword / seniority / required-tech / excluded-tech lists and the home
-state live on ``SearchProfile`` in the DB and are configurable through the
+The title-keyword / seniority / required-tech / excluded-tech lists, the home
+state, and the minimum salary live on ``SearchProfile`` in the DB and are configurable through the
 ``/search`` UI. Each profile is filtered by its own lists; only a profile with no
 criteria at all (or no profile row) falls back to ``_BUILTIN_DEFAULT`` so a fresh
 install still filters sanely. The home state is deliberately *not* part of the built-in
