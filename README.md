@@ -415,9 +415,12 @@ Then the per-profile rules, edited on the **Search profile** page:
   currency with no stored rate, or a day rate is never dropped by this rule.
   A verdict uses the rates of the day it was matched; postings aren't re-matched
   when the rates change. Salaries are read in any currency the ECB quotes, by
-  code ("CHF 120,000") or symbol (€, £, ₹, ₩, R$ and the like); a bare ¥ is
-  skipped since it could be yen or yuan, and when a posting lists pay for
-  several countries, its US-dollar band is the one compared.
+  code or symbol on either side of the figure ("CHF 120,000", "60.000 € -
+  75.000 €", "600 000 SEK"), in European, space, or Indian digit grouping, and
+  in lakhs or crores ("25 LPA"). A bare ¥ (yen or yuan), "kr" (Swedish,
+  Norwegian, or Danish), and a "$" written after the figure (usually Canadian)
+  are skipped rather than guessed. When a posting lists pay for several
+  countries, its US-dollar band is the one compared.
   Each job's salary, when the posting gives one, shows in its own **Salary** field
   on the job views ("Not listed" otherwise).
 - **Title keywords** — title must contain one of `title_terms` (the job function).

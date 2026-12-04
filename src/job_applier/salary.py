@@ -177,11 +177,24 @@ _CODE_SYMBOLS = _ECB_CODES.replace("|PHP", "")
 # A symbol, or a code standing in for one. Letter-led ones must not follow a
 # letter, so "SR$" or "PROJECTS 2024" isn't read as one.
 _CURRENCY = (
-    r"(?P<{n}>(?<![A-Za-z])(?:CA\$|C\$|AU\$|A\$|US\$|NZ\$|S\$|HK\$|MX\$|R\$|"
+    r"(?P<{n}>(?<![A-Za-z])(?:CA\$|C\$|AU\$|A\$|US\$|NZ\$|S\$|HK\$|MX\$|R\$|Rs\.?|"
     + _CODE_SYMBOLS
     + r")|\$|£|€|¥|₹|₩|₪|₱)"
 )
-_NUMBER = r"(?P<{n}>\d{{1,3}}(?:,\d{{3}})+(?:\.\d{{1,2}})?|\d+(?:\.\d{{1,2}})?)"
+# A figure in any common grouping. Only shapes money can't be confused in:
+# a dot or space before exactly three digits groups thousands ("70.000",
+# "70 000"; money never has three decimals). The US shape takes no lookahead,
+# so a typo'd "$220,0000" still reads as $220,000.
+_GROUPED = (
+    r"\d{{1,3}}(?:,\d{{3}})+(?:\.\d{{1,2}})?"  # 150,000.00
+    r"|\d{{1,3}}(?:,\d{{2}})+,\d{{3}}(?:\.\d{{1,2}})?(?!\d)"  # 25,00,000 (Indian)
+    r"|\d{{1,3}}(?:\.\d{{3}})+(?:,\d{{1,2}})?(?!\d)"  # 70.000,50
+    r"|\d{{1,3}}(?: \d{{3}})+(?:[.,]\d{{1,2}})?(?!\d)"  # 70 000
+)
+_NUMBER = r"(?P<{n}>" + _GROUPED + r"|\d+(?:\.\d{{1,2}})?)"
+# With the currency after the figure (the European order), a bare decimal comma
+# too: "28,61 €". Not before it: "$100,00 - $140,000" is a typo, not $100.
+_NUMBER_POST = r"(?P<{n}>" + _GROUPED + r"|\d+,\d{{2}}(?![\d,])|\d+(?:\.\d{{1,2}})?)"
 _SUFFIX = r"(?P<{n}>[kK](?![a-zA-Z]))?"
 # Not a salary: "$2.4B", "$100M+ ARR", "$5 million".
 _BIG = r"(?!\s?(?:[mMbB](?![a-zA-Z])|million|billion|mm\b))"
@@ -207,8 +220,40 @@ _RANGE = re.compile(
     + _figure(2, symbol_optional=True) + _CODE_SUFFIX
 )
 _SINGLE = re.compile(_LEAD_CODE + _figure(1) + _CODE_SUFFIX)
-# Anything ``_RANGE``/``_SINGLE`` could start from ("&" for escaped HTML).
-_MAY_HAVE_CURRENCY = re.compile(rf"[$£€¥₹₩₪₱&]|\b(?:{_CODES})\b")
+
+# The currency written after the figures instead: "70.000 €", "600 000 SEK",
+# "60.000 € - 75.000 €". A trailing "$" isn't read ("150 000 $" is usually
+# Canadian, in French), nor "kr" (Swedish, Norwegian, or Danish).
+_POST_SYMBOLS = rf"€|£|₹|₩|₪|₱|¥|{_CODES}"
+_POST = rf"\s?(?P<post>{_POST_SYMBOLS})(?![A-Za-z])"
+# Not right after a symbol or another figure: those are ``_RANGE``/``_SINGLE``'s.
+_BARE_START = r"(?<![\d.,$£€¥₹₩₪₱])"
+
+
+def _bare_figure(n: int) -> str:
+    return _NUMBER_POST.format(n=f"n{n}") + _SUFFIX.format(n=f"k{n}") + _BIG
+
+
+_RANGE_POST = re.compile(
+    _BARE_START + _bare_figure(1) + rf"(?:\s?(?:{_POST_SYMBOLS})(?![A-Za-z]))?"
+    + r"\s*(?:-|–|—|to|and)\s*" + _bare_figure(2) + _POST
+)
+_SINGLE_POST = re.compile(_BARE_START + _bare_figure(1) + _POST)
+
+# Indian notation: "25 LPA", "₹25 - 30 lakhs", "Rs. 1.2 crore". Always rupees.
+_LAKH_AMOUNT = r"(?P<{n}>\d+(?:\.\d{{1,2}})?)"
+_LAKH_PREFIX = r"(?:(?<![A-Za-z])(?:INR|Rs\.?|₹)\s?)?"
+_LAKH = re.compile(
+    _LAKH_PREFIX + _LAKH_AMOUNT.format(n="n1")
+    + r"(?:\s*(?:-|–|—|to)\s*" + _LAKH_PREFIX + _LAKH_AMOUNT.format(n="n2") + r")?"
+    + r"\s*(?P<unit>LPA|lpa|[Ll]akhs?|[Ll]acs?|[Cc]rores?|Cr)\b"
+)
+_LAKH_UNIT = {"lpa": 100_000, "lakh": 100_000, "lac": 100_000, "crore": 10_000_000, "cr": 10_000_000}
+
+# Anything the patterns above could start from ("&" for escaped HTML).
+_MAY_HAVE_CURRENCY = re.compile(
+    rf"[$£€¥₹₩₪₱&]|\b(?:{_CODES}|Rs|LPA|lpa)\b|[Ll]akh|[Cc]rore|\b[Ll]acs?\b"
+)
 
 _PERIOD_AFTER = [
     ("hour", re.compile(r"^\s*(?:/\s?(?:hr|hour)\b|per\s+hour|an\s+hour|hourly)", re.I)),
@@ -234,7 +279,7 @@ _NOT_PAY_AFTER = re.compile(
     re.I,
 )
 _PAY = re.compile(
-    r"\b(?:salary|salaries|pay|compensation|base|wage|wages|rate|ote|earnings|band|range)\b",
+    r"\b(?:salary|salaries|pay|compensation|base|wage|wages|rate|ote|earnings|band|range|ctc)\b",
     re.I,
 )
 
@@ -244,6 +289,7 @@ _PREFIX_CURRENCY: dict[str, Optional[str]] = {
     "CA$": "CAD", "C$": "CAD", "AU$": "AUD", "A$": "AUD", "US$": "USD", "$": "USD",
     "£": "GBP", "€": "EUR", "NZ$": "NZD", "S$": "SGD", "HK$": "HKD", "MX$": "MXN",
     "R$": "BRL", "₹": "INR", "₩": "KRW", "₪": "ILS", "₱": "PHP", "¥": None,
+    "Rs": "INR", "Rs.": "INR",
     **{code: code for code in _CODE_SYMBOLS.split("|")},
 }
 
@@ -254,9 +300,30 @@ def _plain_text(description: str) -> str:
     return _SPACE.sub(" ", _TAG.sub(" ", text))
 
 
+_DECIMAL_COMMA = re.compile(r"\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+,\d{1,2}")
+
+
+def _number_value(num: str) -> float:
+    """A ``_NUMBER`` match as a float: "70.000,50" and "28,61" use a decimal
+    comma; every other shape groups with commas (or spaces) and has a dot."""
+    num = num.replace(" ", "")
+    if _DECIMAL_COMMA.fullmatch(num):
+        return float(num.replace(".", "").replace(",", "."))
+    return float(num.replace(",", ""))
+
+
 def _amount(num: str, k: Optional[str]) -> float:
-    value = float(num.replace(",", ""))
+    value = _number_value(num)
     return value * 1000 if k else value
+
+
+def _currency_of(m: re.Match[str]) -> Optional[str]:
+    """The currency a figure match names: a code or symbol after it, a code
+    before it, or its symbol. ``None`` for a bare ¥."""
+    groups = m.groupdict()
+    if groups.get("post"):
+        return _PREFIX_CURRENCY.get(groups["post"], groups["post"])
+    return groups.get("code") or groups.get("lead") or _PREFIX_CURRENCY[groups["c1"]]
 
 
 def _period_for(text: str, start: int, end: int, value: float) -> Optional[str]:
@@ -295,6 +362,8 @@ def _candidate(
     *,
     explicit_only: bool,
     prev_end: int,
+    currency: Optional[str] = None,
+    period: Optional[str] = None,
 ) -> Optional[Salary]:
     window = max(0, m.start() - 80)
     if not _reads_as_pay(text[window : m.start()], need_pay=explicit_only):
@@ -306,10 +375,10 @@ def _candidate(
     introduced = _PAY.search(text, max(window, prev_end), m.start())
     if introduced is None and _NOT_PAY_AFTER.match(text, m.end()):
         return None
-    currency = m.group("code") or m.group("lead") or _PREFIX_CURRENCY[m.group("c1")]
+    currency = currency or _currency_of(m)
     if currency is None:
         return None
-    period = _period_for(text, m.start(), m.end(), hi)
+    period = period or _period_for(text, m.start(), m.end(), hi)
     if period is None:
         if explicit_only:
             return None
@@ -342,25 +411,50 @@ def parse_salary_text(description: str) -> Optional[Salary]:
     text = _plain_text(description)
     found: list[Salary] = []
     covered: list[tuple[int, int]] = []
-    for m in _RANGE.finditer(text):
-        k1, k2 = m.group("k1"), m.group("k2")
-        lo = _amount(m.group("n1"), k1 or (k2 if float(m.group("n1").replace(",", "")) < 1000 else None))
-        hi = _amount(m.group("n2"), k2)
-        prev_end = covered[-1][1] if covered else 0
+
+    def overlaps(m: re.Match[str]) -> bool:
+        return any(s < m.end() and m.start() < e for s, e in covered)
+
+    def prev_end(m: re.Match[str]) -> int:
+        return max((e for _, e in covered if e <= m.start()), default=0)
+
+    # Lakhs first: "₹25 - 30 LPA" is also a (too small) ``_RANGE``.
+    for m in _LAKH.finditer(text):
+        unit = m.group("unit").lower().rstrip("s")
+        scale = _LAKH_UNIT[unit]
+        lo = float(m.group("n1")) * scale
+        hi = float(m.group("n2")) * scale if m.group("n2") else lo
+        # LPA is per year by name; a bare lakh figure is too, by convention
+        # (Indian pay is stated as annual CTC) unless a period follows.
+        period = "year" if unit == "lpa" else _period_for(text, m.start(), m.end(), hi) or "year"
         cand = _candidate(
-            text, m, lo, hi, explicit_only=lo < 1000 and not k1 and not k2, prev_end=prev_end
+            text, m, lo, hi, explicit_only=m.group("n2") is None, prev_end=prev_end(m),
+            currency="INR", period=period,
         )
         if cand:
             found.append(cand)
         covered.append(m.span())
-    for m in _SINGLE.finditer(text):
-        if any(s <= m.start() < e for s, e in covered):
-            continue
-        value = _amount(m.group("n1"), m.group("k1"))
-        prev_end = max((e for _, e in covered if e <= m.start()), default=0)
-        cand = _candidate(text, m, value, value, explicit_only=True, prev_end=prev_end)
-        if cand:
-            found.append(cand)
+    for pattern in (_RANGE, _RANGE_POST):
+        for m in pattern.finditer(text):
+            if overlaps(m):
+                continue
+            k1, k2 = m.group("k1"), m.group("k2")
+            lo = _amount(m.group("n1"), k1 or (k2 if _number_value(m.group("n1")) < 1000 else None))
+            hi = _amount(m.group("n2"), k2)
+            cand = _candidate(
+                text, m, lo, hi, explicit_only=lo < 1000 and not k1 and not k2, prev_end=prev_end(m)
+            )
+            if cand:
+                found.append(cand)
+            covered.append(m.span())
+    for pattern in (_SINGLE, _SINGLE_POST):
+        for m in pattern.finditer(text):
+            if overlaps(m):
+                continue
+            value = _amount(m.group("n1"), m.group("k1"))
+            cand = _candidate(text, m, value, value, explicit_only=True, prev_end=prev_end(m))
+            if cand:
+                found.append(cand)
     return _combine(found)
 
 

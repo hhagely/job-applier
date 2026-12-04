@@ -324,3 +324,60 @@ def test_a_us_band_wins_over_a_band_in_another_currency_listed_first():
 def test_a_code_before_the_symbol_names_the_currency():
     text = "Estimated annual salary is between CAD $109,000 - $150,000."
     assert parse_salary_text(text) == Salary(109000, 150000, "CAD", "year")
+
+
+# ---- European grouping, currency after the figure, lakhs ---------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Gehalt: 60.000 € - 75.000 € pro Jahr", Salary(60000, 75000, "EUR", "year")),
+        ("Salary: €70.000 - €80.000", Salary(70000, 80000, "EUR", "year")),
+        ("Salary range: 55 000 - 65 000 EUR", Salary(55000, 65000, "EUR", "year")),
+        ("Salary: 1.342.000 - 1.846.000 SEK", Salary(1_342_000, 1_846_000, "SEK", "year")),
+        ("Salary: 45 000 SEK per month", Salary(45000, 45000, "SEK", "month")),
+        ("Salary: 120,000 - 150,000 CHF", Salary(120000, 150000, "CHF", "year")),
+        ("Rate: 28,61 € per hour", Salary(28.61, 28.61, "EUR", "hour")),
+        ("Salary: 70.000,50 € - 80.000,00 € annually", Salary(70000.5, 80000, "EUR", "year")),
+        ("CTC: ₹25,00,000 - ₹30,00,000", Salary(2_500_000, 3_000_000, "INR", "year")),
+        ("Salary: 25 - 30 LPA", Salary(2_500_000, 3_000_000, "INR", "year")),
+        ("CTC: 28 LPA", Salary(2_800_000, 2_800_000, "INR", "year")),
+        ("Compensation: ₹25 - 30 lakhs per annum", Salary(2_500_000, 3_000_000, "INR", "year")),
+        ("Salary: Rs. 1.2 - 1.5 crore", Salary(12_000_000, 15_000_000, "INR", "year")),
+        ("Stipend-free role. Salary: ₹1.5 lakh per month", Salary(150_000, 150_000, "INR", "month")),
+    ],
+)
+def test_reads_european_grouping_trailing_currencies_and_lakhs(text, expected):
+    assert parse_salary_text(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Salaire : 120 000 $ - 150 000 $",  # trailing $: usually Canadian, not guessed
+        "Salary: 45 000 - 55 000 kr per month",  # kr: SEK, NOK, or DKK
+        "Teams of 50 - 100 people, founded 2015 - 2020",  # no currency at all
+        "We have 2 lakh users",  # a lone lakh figure with no pay word
+        "Relocation: 5.000 € relocation package",  # a benefit, not pay
+    ],
+)
+def test_figures_with_an_unclear_or_no_currency_are_not_read(text):
+    assert parse_salary_text(text) is None
+
+
+def test_us_formatting_is_unchanged_by_the_new_groupings():
+    assert parse_salary_text("Salary: $150,000.00 - $180,000.50") == Salary(150000, 180000.5, "USD", "year")
+    assert parse_salary_text("Pay: $31.20/hr") == Salary(31.2, 31.2, "USD", "hour")
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Salary: $170,000-$220,0000", Salary(170000, 220000, "USD", "year")),  # extra zero
+        ("Pay range: $75,700 - $97.000", Salary(75700, 97000, "USD", "year")),  # dot for comma
+        ("The pay range is $100,00 - $140,000 USD per year", Salary(140000, 140000, "USD", "year")),
+    ],
+)
+def test_typos_in_us_figures_read_as_before(text, expected):
+    assert parse_salary_text(text) == expected
