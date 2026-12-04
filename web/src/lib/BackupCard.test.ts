@@ -35,6 +35,14 @@ const broken: Backup = {
 	error: "That file isn't a job-applier backup (no manifest)."
 };
 
+const empty: Backup = {
+	...good,
+	path: '/drive/job-applier-manual-20261202-183317.zip',
+	filename: 'job-applier-manual-20261202-183317.zip',
+	counts: { jobs: 0, profiles: 1, resumes: 0 },
+	size_bytes: 300 * 1024
+};
+
 function state(backups: Backup[] = [good, broken]): BackupState {
 	return {
 		settings: {
@@ -84,6 +92,29 @@ describe('BackupCard', () => {
 		expect(screen.getByText(/undo this by restoring that copy/)).toBeInTheDocument();
 		await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 		expect(screen.queryByRole('button', { name: 'Replace my data' })).not.toBeInTheDocument();
+	});
+
+	it('flags an empty backup in the list and warns before restoring it', async () => {
+		render(BackupCard, { props: { backups: state([good, empty, broken]), form: null } });
+
+		// Only the backup with no jobs and no resumes is marked; an unreadable
+		// one has no counts at all, which isn't the same as empty.
+		expect(screen.getAllByText('Empty')).toHaveLength(1);
+		expect(screen.getByText('Empty').closest('li')).toHaveTextContent(empty.filename);
+
+		await fireEvent.click(screen.getAllByRole('button', { name: 'Restore…' })[1]);
+		expect(screen.getByText('This backup is empty')).toBeInTheDocument();
+		await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+		await fireEvent.click(screen.getAllByRole('button', { name: 'Restore…' })[0]);
+		expect(screen.queryByText('This backup is empty')).not.toBeInTheDocument();
+	});
+
+	it('warns when a checked file is empty', () => {
+		render(BackupCard, {
+			props: { backups: state([]), form: { restoreCandidate: empty } }
+		});
+		expect(screen.getByText('This backup is empty')).toBeInTheDocument();
 	});
 
 	it('opens the confirmation for a checked file', () => {
