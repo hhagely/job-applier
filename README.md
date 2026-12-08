@@ -187,6 +187,13 @@ right. Triage by setting a status — `interested`, `drafted`, `applied`, `scree
 `interviewing`, `rejected`, `archived`. Filter chips narrow by status, source, ease of
 applying, and minimum score, and your filter selection persists between sessions.
 
+When an employer gets in touch, type their name (or part of the job title) into the
+search box above the filters to jump straight to that posting. The search combines with
+the status chips, so `acme` plus **applied** finds the Acme role you applied to. It
+follows the same archived rule as the rest of the queue, so turn on **Show archived**
+if the job was archived. Unlike the chips, the search isn't remembered between
+sessions; **Clear filters** or Escape clears it.
+
 Each posting also carries a **Mark used for unemployment** toggle, if you need a dated
 log of applications for a claim.
 

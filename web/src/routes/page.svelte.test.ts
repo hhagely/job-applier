@@ -7,7 +7,12 @@ import { FILTERS_STORAGE_KEY, type PersistedFilters } from '$lib/queueFilters';
 // SvelteKit ambient modules the board imports.
 vi.mock('$app/environment', () => ({ browser: false }));
 vi.mock('$app/forms', () => ({ enhance: () => ({}) }));
-vi.mock('$app/navigation', () => ({ goto: vi.fn(), invalidateAll: vi.fn() }));
+vi.mock('$app/navigation', () => ({
+	afterNavigate: vi.fn(),
+	goto: vi.fn(),
+	invalidateAll: vi.fn()
+}));
+vi.mock('$app/state', () => ({ page: { url: new URL('http://localhost/') } }));
 vi.mock('$app/stores', () => ({
 	page: {
 		subscribe: (fn: (v: { url: URL }) => void) => {
@@ -17,6 +22,9 @@ vi.mock('$app/stores', () => ({
 	}
 }));
 
+import { tick } from 'svelte';
+import { afterNavigate, goto } from '$app/navigation';
+import type { AfterNavigate } from '@sveltejs/kit';
 import Board from './+page.svelte';
 
 function job(overrides: Partial<Job> = {}): Job {
@@ -63,6 +71,7 @@ function data(overrides: Record<string, unknown> = {}) {
 		include_archived: false,
 		statusCounts: derived,
 		statuses: [] as StatusFacet[],
+		q: '',
 		matched: jobs.length,
 		limit: 500,
 		apiBase: '',
@@ -302,5 +311,137 @@ describe('Open N postings', () => {
 		await fireEvent.click(openButton());
 		expect(screen.queryByRole('dialog')).toBeNull();
 		expect(window.open).toHaveBeenCalledTimes(10);
+	});
+});
+
+describe('queue search', () => {
+	afterEach(() => {
+		vi.mocked(goto).mockClear();
+		vi.mocked(afterNavigate).mockClear();
+		vi.useRealTimers();
+	});
+
+	/** The page's afterNavigate callback, run as SvelteKit would after landing on `href`. */
+	async function landOn(href: string) {
+		const cb = vi.mocked(afterNavigate).mock.lastCall![0];
+		cb({ to: { url: new URL(href) } } as AfterNavigate);
+		await tick();
+	}
+
+	function gotoUrl(call = 0): URL {
+		return vi.mocked(goto).mock.calls[call][0] as URL;
+	}
+
+	function searchBox(): HTMLInputElement {
+		return screen.getByRole('searchbox', { name: /Search by job title or company/ });
+	}
+
+	it('navigates with ?q= on Enter, keeping focus in the box', async () => {
+		render(Board, { props: { data: data({ jobs: [job()] }) } });
+
+		const box = searchBox();
+		await fireEvent.input(box, { target: { value: '  Acme ' } });
+		await fireEvent.keyDown(box, { key: 'Enter' });
+
+		expect(goto).toHaveBeenCalledTimes(1);
+		const [url, opts] = vi.mocked(goto).mock.calls[0];
+		expect((url as URL).searchParams.get('q')).toBe('Acme');
+		expect(opts).toMatchObject({ keepFocus: true, replaceState: true });
+	});
+
+	it('says the search matched nothing rather than the generic empty state', () => {
+		render(Board, { props: { data: data({ jobs: [], q: 'globex' }) } });
+
+		expect(screen.getByText(/No jobs match "globex"/)).toBeInTheDocument();
+	});
+
+	it('lets Clear filters drop an active search', async () => {
+		render(Board, { props: { data: data({ jobs: [job()], q: 'acme' }) } });
+
+		const clear = screen.getByRole('button', { name: /Clear filters/ });
+		expect(clear).toBeEnabled();
+		await fireEvent.click(clear);
+
+		expect(goto).toHaveBeenCalledTimes(1);
+		expect((vi.mocked(goto).mock.calls[0][0] as URL).searchParams.has('q')).toBe(false);
+	});
+
+	it('waits for typing to settle, then searches once for the last value', async () => {
+		vi.useFakeTimers();
+		render(Board, { props: { data: data({ jobs: [job()] }) } });
+
+		const box = searchBox();
+		for (const value of ['a', 'ac', 'acme']) await fireEvent.input(box, { target: { value } });
+		vi.advanceTimersByTime(249);
+		expect(goto).not.toHaveBeenCalled();
+
+		vi.advanceTimersByTime(1);
+		expect(goto).toHaveBeenCalledTimes(1);
+		expect(gotoUrl().searchParams.get('q')).toBe('acme');
+	});
+
+	it('does not navigate when the box already matches the applied search', async () => {
+		render(Board, { props: { data: data({ jobs: [job()], q: 'acme' }) } });
+
+		const box = searchBox();
+		await fireEvent.input(box, { target: { value: ' acme ' } });
+		await fireEvent.keyDown(box, { key: 'Enter' });
+
+		expect(goto).not.toHaveBeenCalled();
+	});
+
+	it('clears the search on Escape, and ignores Escape in an empty box', async () => {
+		render(Board, { props: { data: data({ jobs: [job()], q: 'acme' }) } });
+
+		const box = searchBox();
+		await fireEvent.input(box, { target: { value: 'acme' } });
+		await fireEvent.keyDown(box, { key: 'Escape' });
+		expect(box.value).toBe('');
+		expect(goto).toHaveBeenCalledTimes(1);
+		expect(gotoUrl().searchParams.has('q')).toBe(false);
+
+		await fireEvent.keyDown(box, { key: 'Escape' });
+		expect(goto).toHaveBeenCalledTimes(1);
+	});
+
+	it('follows the URL after a navigation it did not start, dropping a pending search', async () => {
+		vi.useFakeTimers();
+		const { rerender } = render(Board, { props: { data: data({ jobs: [job()], q: 'acme' }) } });
+
+		const box = searchBox();
+		await fireEvent.input(box, { target: { value: 'acme co' } });
+		// e.g. the sidebar's Queue link: same route, no search in the URL.
+		await rerender({ data: data({ jobs: [job()], q: '' }) });
+		await landOn('http://localhost/');
+
+		expect(box.value).toBe('');
+		vi.advanceTimersByTime(1000);
+		expect(goto).not.toHaveBeenCalled();
+	});
+
+	it("keeps what was typed after the search's own navigation lands", async () => {
+		const { rerender } = render(Board, { props: { data: data({ jobs: [job()] }) } });
+
+		const box = searchBox();
+		await fireEvent.input(box, { target: { value: 'acme' } });
+		await fireEvent.keyDown(box, { key: 'Enter' });
+		await fireEvent.input(box, { target: { value: 'acme co' } });
+		await rerender({ data: data({ jobs: [job()], q: 'acme' }) });
+		await landOn(gotoUrl().href);
+
+		expect(box.value).toBe('acme co');
+	});
+
+	it('warns when a search fills the page, since there is no total to show', () => {
+		const jobs = [job({ id: 1 }), job({ id: 2 })];
+		render(Board, { props: { data: data({ jobs, q: 'engineer', matched: null, limit: 2 }) } });
+
+		expect(screen.getByText(/Showing the 2 most recently added matches/)).toBeInTheDocument();
+	});
+
+	it('shows no cap note for a search below the page limit', () => {
+		render(Board, { props: { data: data({ jobs: [job()], q: 'engineer', matched: null }) } });
+
+		expect(screen.queryByText(/most recently added matches/)).toBeNull();
 	});
 });

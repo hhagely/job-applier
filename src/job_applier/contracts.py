@@ -73,6 +73,14 @@ MIN_GHOSTED_AFTER_DAYS = 7
 MAX_GHOSTED_AFTER_DAYS = 365
 
 
+# ---- Queue search --------------------------------------------------------
+
+#: Longest ``q`` that ``GET /api/jobs`` accepts (longer is a 422). The queue page
+#: caps its search box at the same length (``QUEUE_QUERY_MAX`` in
+#: web/src/lib/queueFilters.ts), so keep the two equal.
+QUEUE_QUERY_MAX = 200
+
+
 # ---- AppSetting key for exchange rates (see ``job_applier.fx``) ------------
 
 #: The ECB daily reference rates as JSON ``{"date": ..., "usd_per": {code: rate}}``,

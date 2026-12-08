@@ -1,8 +1,8 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import { browser } from '$app/environment';
 	import { enhance } from '$app/forms';
-	import { goto, invalidateAll } from '$app/navigation';
+	import { afterNavigate, goto, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
 	import type { ApplicationStatus, Job, StatusFacet } from '$lib/api';
 	import { createTaskRunner } from '$lib/taskRunner.svelte';
@@ -12,6 +12,8 @@
 	import {
 		filterAndSort,
 		loadFilters,
+		parseQueryParam,
+		QUEUE_QUERY_MAX,
 		saveFilters,
 		type SortKey,
 		type UnempFilter
@@ -157,10 +159,75 @@
 		unscoredOnly = false;
 		activeUnemp = new Set();
 		minScoreInput = '';
-		// Status lives in the URL (it is a server-side query), so clearing it is a
-		// navigation rather than a state reset.
-		if (data.statuses.length > 0) setStatuses([]);
+		// Status and search live in the URL (they are server-side queries), so
+		// clearing them is one navigation rather than a state reset.
+		cancelPendingSearch();
+		searchInput = '';
+		if (data.statuses.length > 0 || data.q) {
+			const url = new URL(page.url);
+			url.searchParams.delete('status');
+			url.searchParams.delete('q');
+			selectedId = null;
+			goto(url, { invalidateAll: true });
+		}
 	}
+
+	// --- Title/company search: server-side like status, so it finds a posting
+	// anywhere in the queue, not just among the rows this page loaded. Typing
+	// settles for a beat before navigating; replaceState keeps it to one history
+	// entry, and keepFocus leaves the cursor in the box while the list reloads. ---
+
+	const SEARCH_DEBOUNCE_MS = 250;
+	let searchInput = $state(parseQueryParam(page.url.searchParams.get('q')));
+	let searchTimer: ReturnType<typeof setTimeout> | null = null;
+
+	function cancelPendingSearch() {
+		if (searchTimer) clearTimeout(searchTimer);
+		searchTimer = null;
+	}
+
+	function applySearch() {
+		cancelPendingSearch();
+		const next = parseQueryParam(searchInput);
+		if (next === data.q) return;
+		const url = new URL(page.url);
+		if (next) url.searchParams.set('q', next);
+		else url.searchParams.delete('q');
+		selectedId = null;
+		searchNavHref = url.href;
+		goto(url, { keepFocus: true, noScroll: true, replaceState: true });
+	}
+
+	function onSearchInput() {
+		cancelPendingSearch();
+		searchTimer = setTimeout(applySearch, SEARCH_DEBOUNCE_MS);
+	}
+
+	function onSearchKey(e: KeyboardEvent) {
+		if (e.key === 'Enter') applySearch();
+		else if (e.key === 'Escape' && searchInput !== '') {
+			e.preventDefault();
+			searchInput = '';
+			applySearch();
+		}
+	}
+
+	// Any navigation the box didn't start (back/forward, the sidebar's Queue link,
+	// a status chip) decides the search, so the box follows the URL and drops a
+	// half-typed search, which would otherwise fire against the new URL and undo
+	// that navigation. The box's own navigations are skipped: by the time they
+	// land the user may have typed on, and syncing would eat those keystrokes.
+	let searchNavHref: string | null = null;
+
+	afterNavigate(({ to }) => {
+		const ownSearch = searchNavHref !== null && to?.url.href === searchNavHref;
+		searchNavHref = null;
+		if (ownSearch) return;
+		cancelPendingSearch();
+		searchInput = data.q;
+	});
+
+	onDestroy(cancelPendingSearch);
 
 	const minScore = $derived.by(() => {
 		const n = Number(minScoreInput);
@@ -307,6 +374,10 @@
 	const capped = $derived(
 		data.matched !== null && data.jobs.length >= data.limit && data.matched > data.jobs.length
 	);
+	// A search has no total to compare against (the chip counts ignore it), so a
+	// full page is the only sign there may be more: the server returns the newest
+	// matches first.
+	const searchCapped = $derived(data.q !== '' && data.jobs.length >= data.limit);
 
 	function toggleArchived() {
 		const url = new URL(page.url);
@@ -326,6 +397,7 @@
 
 	const hasActiveFilters = $derived(
 		data.statuses.length > 0 ||
+			data.q !== '' ||
 			activeEases.size > 0 ||
 			activeSources.size > 0 ||
 			activeUnemp.size > 0 ||
@@ -452,6 +524,17 @@
 				</button>
 			</div>
 
+			<input
+				class="mini-input search"
+				type="search"
+				placeholder="Search title or company"
+				aria-label="Search by job title or company"
+				maxlength={QUEUE_QUERY_MAX}
+				bind:value={searchInput}
+				oninput={onSearchInput}
+				onkeydown={onSearchKey}
+			/>
+
 			<div class="toolbar-row">
 				<select class="mini-input" bind:value={sortBy} style="width:auto" aria-label="Sort">
 					<option value="score-desc">Score (high → low)</option>
@@ -523,9 +606,23 @@
 				with another filter to see the rest.
 			</p>
 		{/if}
+		{#if searchCapped}
+			<p class="list-note">
+				Showing the {data.jobs.length.toLocaleString()} most recently added matches — narrow
+				the search to see older ones.
+			</p>
+		{/if}
 
 		<div class="list-scroll">
-			{#if data.jobs.length === 0 && data.statuses.length > 0}
+			{#if data.jobs.length === 0 && data.q}
+				<p class="list-empty">
+					No jobs match "{data.q}"{data.statuses.length > 0
+						? ' with that status'
+						: data.include_archived
+							? ''
+							: ' (archived jobs are hidden)'}.
+				</p>
+			{:else if data.jobs.length === 0 && data.statuses.length > 0}
 				<p class="list-empty">No jobs with that status.</p>
 			{:else if data.jobs.length === 0}
 				<p class="list-empty">Nothing here. Run a scrape from the Dashboard to pull new postings.</p>
@@ -662,6 +759,9 @@
 		display: flex;
 		flex-direction: column;
 		gap: 10px;
+	}
+	.search {
+		width: 100%;
 	}
 	.toolbar-row {
 		display: flex;

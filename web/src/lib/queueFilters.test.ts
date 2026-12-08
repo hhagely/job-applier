@@ -5,7 +5,9 @@ import {
 	jobStatusKey,
 	loadFilters,
 	matchedTotal,
+	parseQueryParam,
 	parseStatusParam,
+	QUEUE_QUERY_MAX,
 	saveFilters,
 	type QueueFilterState
 } from '$lib/queueFilters';
@@ -175,5 +177,20 @@ describe('matchedTotal', () => {
 
 	it('is null when the counts call failed', () => {
 		expect(matchedTotal(null, ['applied'])).toBeNull();
+	});
+});
+
+describe('parseQueryParam', () => {
+	it('treats a missing or blank search as none', () => {
+		expect(parseQueryParam(null)).toBe('');
+		expect(parseQueryParam('   ')).toBe('');
+	});
+
+	it('trims surrounding whitespace and keeps the inner text as typed', () => {
+		expect(parseQueryParam('  Acme Corp ')).toBe('Acme Corp');
+	});
+
+	it('caps the length at what /api/jobs accepts', () => {
+		expect(parseQueryParam('x'.repeat(QUEUE_QUERY_MAX + 50))).toHaveLength(QUEUE_QUERY_MAX);
 	});
 });
