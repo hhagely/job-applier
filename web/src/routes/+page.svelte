@@ -194,6 +194,7 @@
 		if (next) url.searchParams.set('q', next);
 		else url.searchParams.delete('q');
 		selectedId = null;
+		searchNavHref = url.href;
 		goto(url, { keepFocus: true, noScroll: true, replaceState: true });
 	}
 
@@ -211,11 +212,19 @@
 		}
 	}
 
-	// Back/forward lands on a URL whose search the box didn't type, so take it
-	// from there. Only on popstate: after our own navigations the box is ahead of
-	// the URL (the user kept typing), and syncing would eat those keystrokes.
-	afterNavigate(({ type }) => {
-		if (type === 'popstate') searchInput = data.q;
+	// Any navigation the box didn't start (back/forward, the sidebar's Queue link,
+	// a status chip) decides the search, so the box follows the URL and drops a
+	// half-typed search, which would otherwise fire against the new URL and undo
+	// that navigation. The box's own navigations are skipped: by the time they
+	// land the user may have typed on, and syncing would eat those keystrokes.
+	let searchNavHref: string | null = null;
+
+	afterNavigate(({ to }) => {
+		const ownSearch = searchNavHref !== null && to?.url.href === searchNavHref;
+		searchNavHref = null;
+		if (ownSearch) return;
+		cancelPendingSearch();
+		searchInput = data.q;
 	});
 
 	onDestroy(cancelPendingSearch);

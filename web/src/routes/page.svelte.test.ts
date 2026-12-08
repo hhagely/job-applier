@@ -22,7 +22,9 @@ vi.mock('$app/stores', () => ({
 	}
 }));
 
-import { goto } from '$app/navigation';
+import { tick } from 'svelte';
+import { afterNavigate, goto } from '$app/navigation';
+import type { AfterNavigate } from '@sveltejs/kit';
 import Board from './+page.svelte';
 
 function job(overrides: Partial<Job> = {}): Job {
@@ -313,7 +315,22 @@ describe('Open N postings', () => {
 });
 
 describe('queue search', () => {
-	afterEach(() => vi.mocked(goto).mockClear());
+	afterEach(() => {
+		vi.mocked(goto).mockClear();
+		vi.mocked(afterNavigate).mockClear();
+		vi.useRealTimers();
+	});
+
+	/** The page's afterNavigate callback, run as SvelteKit would after landing on `href`. */
+	async function landOn(href: string) {
+		const cb = vi.mocked(afterNavigate).mock.lastCall![0];
+		cb({ to: { url: new URL(href) } } as AfterNavigate);
+		await tick();
+	}
+
+	function gotoUrl(call = 0): URL {
+		return vi.mocked(goto).mock.calls[call][0] as URL;
+	}
 
 	function searchBox(): HTMLInputElement {
 		return screen.getByRole('searchbox', { name: /Search by job title or company/ });
@@ -347,5 +364,71 @@ describe('queue search', () => {
 
 		expect(goto).toHaveBeenCalledTimes(1);
 		expect((vi.mocked(goto).mock.calls[0][0] as URL).searchParams.has('q')).toBe(false);
+	});
+
+	it('waits for typing to settle, then searches once for the last value', async () => {
+		vi.useFakeTimers();
+		render(Board, { props: { data: data({ jobs: [job()] }) } });
+
+		const box = searchBox();
+		for (const value of ['a', 'ac', 'acme']) await fireEvent.input(box, { target: { value } });
+		vi.advanceTimersByTime(249);
+		expect(goto).not.toHaveBeenCalled();
+
+		vi.advanceTimersByTime(1);
+		expect(goto).toHaveBeenCalledTimes(1);
+		expect(gotoUrl().searchParams.get('q')).toBe('acme');
+	});
+
+	it('does not navigate when the box already matches the applied search', async () => {
+		render(Board, { props: { data: data({ jobs: [job()], q: 'acme' }) } });
+
+		const box = searchBox();
+		await fireEvent.input(box, { target: { value: ' acme ' } });
+		await fireEvent.keyDown(box, { key: 'Enter' });
+
+		expect(goto).not.toHaveBeenCalled();
+	});
+
+	it('clears the search on Escape, and ignores Escape in an empty box', async () => {
+		render(Board, { props: { data: data({ jobs: [job()], q: 'acme' }) } });
+
+		const box = searchBox();
+		await fireEvent.input(box, { target: { value: 'acme' } });
+		await fireEvent.keyDown(box, { key: 'Escape' });
+		expect(box.value).toBe('');
+		expect(goto).toHaveBeenCalledTimes(1);
+		expect(gotoUrl().searchParams.has('q')).toBe(false);
+
+		await fireEvent.keyDown(box, { key: 'Escape' });
+		expect(goto).toHaveBeenCalledTimes(1);
+	});
+
+	it('follows the URL after a navigation it did not start, dropping a pending search', async () => {
+		vi.useFakeTimers();
+		const { rerender } = render(Board, { props: { data: data({ jobs: [job()], q: 'acme' }) } });
+
+		const box = searchBox();
+		await fireEvent.input(box, { target: { value: 'acme co' } });
+		// e.g. the sidebar's Queue link: same route, no search in the URL.
+		await rerender({ data: data({ jobs: [job()], q: '' }) });
+		await landOn('http://localhost/');
+
+		expect(box.value).toBe('');
+		vi.advanceTimersByTime(1000);
+		expect(goto).not.toHaveBeenCalled();
+	});
+
+	it("keeps what was typed after the search's own navigation lands", async () => {
+		const { rerender } = render(Board, { props: { data: data({ jobs: [job()] }) } });
+
+		const box = searchBox();
+		await fireEvent.input(box, { target: { value: 'acme' } });
+		await fireEvent.keyDown(box, { key: 'Enter' });
+		await fireEvent.input(box, { target: { value: 'acme co' } });
+		await rerender({ data: data({ jobs: [job()], q: 'acme' }) });
+		await landOn(gotoUrl().href);
+
+		expect(box.value).toBe('acme co');
 	});
 });
