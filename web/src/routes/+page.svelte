@@ -374,6 +374,10 @@
 	const capped = $derived(
 		data.matched !== null && data.jobs.length >= data.limit && data.matched > data.jobs.length
 	);
+	// A search has no total to compare against (the chip counts ignore it), so a
+	// full page is the only sign there may be more: the server returns the newest
+	// matches first.
+	const searchCapped = $derived(data.q !== '' && data.jobs.length >= data.limit);
 
 	function toggleArchived() {
 		const url = new URL(page.url);
@@ -600,6 +604,12 @@
 			<p class="list-note">
 				Showing {data.jobs.length.toLocaleString()} of {data.matched?.toLocaleString()} — narrow
 				with another filter to see the rest.
+			</p>
+		{/if}
+		{#if searchCapped}
+			<p class="list-note">
+				Showing the {data.jobs.length.toLocaleString()} most recently added matches — narrow
+				the search to see older ones.
 			</p>
 		{/if}
 

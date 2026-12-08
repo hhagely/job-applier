@@ -431,4 +431,17 @@ describe('queue search', () => {
 
 		expect(box.value).toBe('acme co');
 	});
+
+	it('warns when a search fills the page, since there is no total to show', () => {
+		const jobs = [job({ id: 1 }), job({ id: 2 })];
+		render(Board, { props: { data: data({ jobs, q: 'engineer', matched: null, limit: 2 }) } });
+
+		expect(screen.getByText(/Showing the 2 most recently added matches/)).toBeInTheDocument();
+	});
+
+	it('shows no cap note for a search below the page limit', () => {
+		render(Board, { props: { data: data({ jobs: [job()], q: 'engineer', matched: null }) } });
+
+		expect(screen.queryByText(/most recently added matches/)).toBeNull();
+	});
 });
