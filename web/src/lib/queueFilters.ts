@@ -43,7 +43,7 @@ export function parseStatusParam(values: string[]): StatusFacet[] {
 	return [...seen];
 }
 
-/** Longest search the queue sends; /api/jobs 422s anything over this. */
+/** Longest search the queue sends; /api/jobs 422s anything over this. Keep equal to contracts.QUEUE_QUERY_MAX. */
 export const QUEUE_QUERY_MAX = 200;
 
 /**

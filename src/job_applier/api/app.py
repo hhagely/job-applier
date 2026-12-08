@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import OperationalError
 from sqlmodel import Session, select
 
-from job_applier import __version__, backup, profiles, services, startup
+from job_applier import __version__, backup, contracts, profiles, services, startup
 from job_applier.ai import tasks as ai_tasks
 from job_applier.api import backup as backup_router
 from job_applier.api import blacklist as blacklist_router
@@ -145,7 +145,7 @@ def list_jobs(
     unscored_only: bool = False,
     include_duplicates: bool = False,
     exclude_archived: bool = False,
-    q: Optional[str] = Query(None, max_length=200),
+    q: Optional[str] = Query(None, max_length=contracts.QUEUE_QUERY_MAX),
     limit: int = 100,
     offset: int = 0,
     session: Session = Depends(get_session),

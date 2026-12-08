@@ -14,7 +14,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, create_engine, select
 
-from job_applier import resume_io, services
+from job_applier import contracts, resume_io, services
 from job_applier.api.app import app
 from job_applier.api.scrape import COMPANY_CHECKED_KEY
 from job_applier.config import settings
@@ -347,6 +347,14 @@ def test_list_jobs_q_still_honors_exclude_archived(client):
     titles = {j["title"] for j in result}
     assert "archived role" not in titles
     assert "applied role" in titles
+
+
+def test_list_jobs_q_length_limit(client):
+    """The cap the queue's search box mirrors (QUEUE_QUERY_MAX in queueFilters.ts)."""
+    c, _ = client
+    at_cap = "x" * contracts.QUEUE_QUERY_MAX
+    assert c.get("/api/jobs", params={"q": at_cap}).status_code == 200
+    assert c.get("/api/jobs", params={"q": at_cap + "x"}).status_code == 422
 
 
 def test_list_jobs_rejects_unknown_status_facet(client):
