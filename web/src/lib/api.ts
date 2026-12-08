@@ -545,6 +545,8 @@ export const api = {
 			unscored_only?: boolean;
 			include_duplicates?: boolean;
 			exclude_archived?: boolean;
+			/** Title or company substring, case-insensitive. Narrows the other filters. */
+			q?: string;
 			limit?: number;
 		} = {}
 	) => {

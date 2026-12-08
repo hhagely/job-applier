@@ -7,7 +7,12 @@ import { FILTERS_STORAGE_KEY, type PersistedFilters } from '$lib/queueFilters';
 // SvelteKit ambient modules the board imports.
 vi.mock('$app/environment', () => ({ browser: false }));
 vi.mock('$app/forms', () => ({ enhance: () => ({}) }));
-vi.mock('$app/navigation', () => ({ goto: vi.fn(), invalidateAll: vi.fn() }));
+vi.mock('$app/navigation', () => ({
+	afterNavigate: vi.fn(),
+	goto: vi.fn(),
+	invalidateAll: vi.fn()
+}));
+vi.mock('$app/state', () => ({ page: { url: new URL('http://localhost/') } }));
 vi.mock('$app/stores', () => ({
 	page: {
 		subscribe: (fn: (v: { url: URL }) => void) => {
@@ -17,6 +22,7 @@ vi.mock('$app/stores', () => ({
 	}
 }));
 
+import { goto } from '$app/navigation';
 import Board from './+page.svelte';
 
 function job(overrides: Partial<Job> = {}): Job {
@@ -63,6 +69,7 @@ function data(overrides: Record<string, unknown> = {}) {
 		include_archived: false,
 		statusCounts: derived,
 		statuses: [] as StatusFacet[],
+		q: '',
 		matched: jobs.length,
 		limit: 500,
 		apiBase: '',
@@ -302,5 +309,43 @@ describe('Open N postings', () => {
 		await fireEvent.click(openButton());
 		expect(screen.queryByRole('dialog')).toBeNull();
 		expect(window.open).toHaveBeenCalledTimes(10);
+	});
+});
+
+describe('queue search', () => {
+	afterEach(() => vi.mocked(goto).mockClear());
+
+	function searchBox(): HTMLInputElement {
+		return screen.getByRole('searchbox', { name: /Search by job title or company/ });
+	}
+
+	it('navigates with ?q= on Enter, keeping focus in the box', async () => {
+		render(Board, { props: { data: data({ jobs: [job()] }) } });
+
+		const box = searchBox();
+		await fireEvent.input(box, { target: { value: '  Acme ' } });
+		await fireEvent.keyDown(box, { key: 'Enter' });
+
+		expect(goto).toHaveBeenCalledTimes(1);
+		const [url, opts] = vi.mocked(goto).mock.calls[0];
+		expect((url as URL).searchParams.get('q')).toBe('Acme');
+		expect(opts).toMatchObject({ keepFocus: true, replaceState: true });
+	});
+
+	it('says the search matched nothing rather than the generic empty state', () => {
+		render(Board, { props: { data: data({ jobs: [], q: 'globex' }) } });
+
+		expect(screen.getByText(/No jobs match "globex"/)).toBeInTheDocument();
+	});
+
+	it('lets Clear filters drop an active search', async () => {
+		render(Board, { props: { data: data({ jobs: [job()], q: 'acme' }) } });
+
+		const clear = screen.getByRole('button', { name: /Clear filters/ });
+		expect(clear).toBeEnabled();
+		await fireEvent.click(clear);
+
+		expect(goto).toHaveBeenCalledTimes(1);
+		expect((vi.mocked(goto).mock.calls[0][0] as URL).searchParams.has('q')).toBe(false);
 	});
 });

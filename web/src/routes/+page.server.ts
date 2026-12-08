@@ -6,7 +6,7 @@ import {
 	type FilterStatus
 } from '$lib/api';
 import { serverApiBase } from '$lib/apiBase.server';
-import { matchedTotal, parseStatusParam } from '$lib/queueFilters';
+import { matchedTotal, parseQueryParam, parseStatusParam } from '$lib/queueFilters';
 import { jobActions, parseFollowup } from '$lib/jobActions.server';
 import { fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
@@ -36,6 +36,8 @@ export const load: PageServerLoad = async ({ url, fetch }) => {
 	// whatever the page happened to load. Selecting "applied" must return every
 	// applied job, including ones ingested long enough ago to fall outside a window.
 	const statuses = parseStatusParam(url.searchParams.getAll('status'));
+	// Title/company search, also server-side so it reaches past the row cap.
+	const q = parseQueryParam(url.searchParams.get('q'));
 
 	// Excluding archived server-side is what keeps the row budget meaningful: the
 	// auto-archived low scorers vastly outnumber live ones, so without this the
@@ -50,6 +52,7 @@ export const load: PageServerLoad = async ({ url, fetch }) => {
 			include_duplicates,
 			exclude_archived,
 			...(statuses.length > 0 ? { status: statuses } : {}),
+			...(q ? { q } : {}),
 			limit: PAGE_LIMIT
 		}),
 		// Chip counts are whole-queue totals. Degrade to null rather than failing
@@ -61,7 +64,10 @@ export const load: PageServerLoad = async ({ url, fetch }) => {
 		jobs,
 		statusCounts: counts,
 		statuses,
-		matched: matchedTotal(counts, statuses),
+		q,
+		// The chip counts don't know about the search, so they can't say how many a
+		// search matched; null drops the "Showing N of M" note rather than lie.
+		matched: q ? null : matchedTotal(counts, statuses),
 		limit: PAGE_LIMIT,
 		filter_status,
 		include_duplicates,

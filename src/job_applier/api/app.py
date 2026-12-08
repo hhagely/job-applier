@@ -145,13 +145,15 @@ def list_jobs(
     unscored_only: bool = False,
     include_duplicates: bool = False,
     exclude_archived: bool = False,
+    q: Optional[str] = Query(None, max_length=200),
     limit: int = 100,
     offset: int = 0,
     session: Session = Depends(get_session),
 ) -> list[JobOut]:
     """The active profile's queue: postings its rules passed (``filter_status``
     is *its* verdict; ``None`` means passed or manual). ``status`` is a
-    multi-select of facets, as the queue's chips are."""
+    multi-select of facets, as the queue's chips are. ``q`` narrows to postings
+    whose title or company contains it, on top of the other filters."""
     jobs = services.list_queue(
         session,
         filter_status=filter_status,
@@ -160,6 +162,7 @@ def list_jobs(
         min_score=min_score,
         unscored_only=unscored_only,
         include_duplicates=include_duplicates,
+        query=q,
         limit=limit,
         offset=offset,
     )

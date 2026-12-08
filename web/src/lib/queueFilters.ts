@@ -43,6 +43,18 @@ export function parseStatusParam(values: string[]): StatusFacet[] {
 	return [...seen];
 }
 
+/** Longest search the queue sends; /api/jobs 422s anything over this. */
+export const QUEUE_QUERY_MAX = 200;
+
+/**
+ * Normalize the queue's `?q=` search into what the API is sent: trimmed and
+ * capped, with a missing or blank value as ''. One rule shared by the loader
+ * and the search box, so the box can tell whether its text is already applied.
+ */
+export function parseQueryParam(value: string | null): string {
+	return (value ?? '').trim().slice(0, QUEUE_QUERY_MAX);
+}
+
 /**
  * How many postings the current status selection matches queue-wide.
  *

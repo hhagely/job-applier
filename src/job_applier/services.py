@@ -168,6 +168,7 @@ def list_queue(
     min_score: Optional[int] = None,
     unscored_only: bool = False,
     include_duplicates: bool = False,
+    query: Optional[str] = None,
     limit: int = 100,
     offset: int = 0,
 ) -> list[JobPosting]:
@@ -178,6 +179,9 @@ def list_queue(
     selection always wins over ``exclude_archived``, since asking for archived
     and getting nothing back would be a trap. ``exclude_archived`` is what keeps
     the default queue from spending its whole limit on auto-archived low scorers.
+    ``query`` keeps postings whose title or company name contains it
+    (case-insensitive); it narrows the other filters rather than replacing them,
+    unlike ``search_jobs``, which spans every posting.
     """
     # Eager-load the relationships the summary serializer reads, so rendering N
     # rows is a constant handful of queries instead of ~3 lazy loads per row.
@@ -190,6 +194,15 @@ def list_queue(
     stmt = stmt.where(JobPosting.id.in_(profiles.queue_job_ids(session, filter_status)))  # type: ignore[union-attr]
     if not include_duplicates:
         stmt = stmt.where(JobPosting.duplicate_of.is_(None))  # type: ignore[union-attr]
+    term = (query or "").strip()
+    if term:
+        pattern = _like_contains(term)
+        stmt = stmt.join(Company, isouter=True).where(
+            or_(
+                JobPosting.title.ilike(pattern, escape="\\"),  # type: ignore[attr-defined]
+                Company.name.ilike(pattern, escape="\\"),  # type: ignore[attr-defined]
+            )
+        )
     stmt = stmt.order_by(JobPosting.ingested_at.desc())
     jobs = list(session.exec(stmt).all())
 

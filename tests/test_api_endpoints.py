@@ -301,6 +301,54 @@ def test_list_jobs_explicit_status_beats_exclude_archived(client):
     assert {j["title"] for j in result} == {"archived role"}
 
 
+@pytest.mark.parametrize(
+    ("q", "expected"),
+    [
+        ("platform", {"Platform Engineer"}),  # title, case-insensitive
+        ("GLOBEX", {"Data Analyst"}),  # company name
+        ("  globex  ", {"Data Analyst"}),  # surrounding whitespace ignored
+        ("50%", {"50% Remote Designer"}),  # LIKE wildcard taken literally
+        ("nomatch", set()),
+        ("", {"Platform Engineer", "Data Analyst", "50% Remote Designer"}),
+    ],
+)
+def test_list_jobs_q_matches_title_or_company(client, q, expected):
+    c, e = client
+    with Session(e) as s:
+        _seed_job(s, title="Platform Engineer", company="Initech", source_id="p")
+        _seed_job(s, title="Data Analyst", company="Globex Corp", source_id="d")
+        _seed_job(s, title="50% Remote Designer", company="Hooli", source_id="r")
+
+    result = c.get("/api/jobs", params={"q": q}).json()
+    assert {j["title"] for j in result} == expected
+
+
+def test_list_jobs_q_combines_with_status(client):
+    """A search narrows the status selection rather than replacing it."""
+    c, e = client
+    with Session(e) as s:
+        applied = _seed_job(s, title="Acme Applied", company="Acme", source_id="aa")
+        _seed_job(s, title="Acme Untriaged", company="Acme Labs", source_id="au")
+        other = _seed_job(s, title="Other Applied", company="Other", source_id="oa")
+        s.add(Application(job_id=applied.id, status=ApplicationStatus.applied))
+        s.add(Application(job_id=other.id, status=ApplicationStatus.applied))
+        s.commit()
+
+    result = c.get("/api/jobs", params={"q": "acme", "status": "applied"}).json()
+    assert {j["title"] for j in result} == {"Acme Applied"}
+
+
+def test_list_jobs_q_still_honors_exclude_archived(client):
+    c, e = client
+    with Session(e) as s:
+        _seed_status_mix(s)
+
+    result = c.get("/api/jobs", params={"q": "role", "exclude_archived": True}).json()
+    titles = {j["title"] for j in result}
+    assert "archived role" not in titles
+    assert "applied role" in titles
+
+
 def test_list_jobs_rejects_unknown_status_facet(client):
     c, _ = client
     assert c.get("/api/jobs", params={"status": "bogus"}).status_code == 422
