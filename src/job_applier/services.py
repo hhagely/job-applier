@@ -16,7 +16,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from sqlalchemy import and_, false, func, or_
+from sqlalchemy import ColumnElement, and_, false, func, or_
 from sqlalchemy.orm import selectinload
 from sqlmodel import Session, select
 from sqlmodel.sql.expression import SelectOfScalar
@@ -196,13 +196,7 @@ def list_queue(
         stmt = stmt.where(JobPosting.duplicate_of.is_(None))  # type: ignore[union-attr]
     term = (query or "").strip()
     if term:
-        pattern = _like_contains(term)
-        stmt = stmt.join(Company, isouter=True).where(
-            or_(
-                JobPosting.title.ilike(pattern, escape="\\"),  # type: ignore[attr-defined]
-                Company.name.ilike(pattern, escape="\\"),  # type: ignore[attr-defined]
-            )
-        )
+        stmt = stmt.join(Company, isouter=True).where(_title_or_company_contains(term))
     stmt = stmt.order_by(JobPosting.ingested_at.desc())
     jobs = list(session.exec(stmt).all())
 
@@ -402,6 +396,17 @@ def _like_contains(term: str) -> str:
     return f"%{escaped}%"
 
 
+def _title_or_company_contains(term: str) -> ColumnElement[bool]:
+    """WHERE clause for a posting whose title or company name contains ``term``
+    (case-insensitive, wildcards literal). The caller must outer-join ``Company``.
+    Shared by the queue's search and the Cmd-K palette so the two match alike."""
+    pattern = _like_contains(term)
+    return or_(
+        JobPosting.title.ilike(pattern, escape="\\"),  # type: ignore[attr-defined]
+        Company.name.ilike(pattern, escape="\\"),  # type: ignore[attr-defined]
+    )
+
+
 def search_jobs(session: Session, query: str, *, limit: int = 20) -> list[JobPosting]:
     """Ingested postings whose title or company name contains ``query``.
 
@@ -416,16 +421,12 @@ def search_jobs(session: Session, query: str, *, limit: int = 20) -> list[JobPos
     term = query.strip()
     if len(term) < SEARCH_MIN_TERM:
         return []
-    pattern = _like_contains(term)
     stmt = (
         select(JobPosting)
         .join(Company, isouter=True)
         .where(
             JobPosting.duplicate_of.is_(None),  # type: ignore[union-attr]
-            or_(
-                JobPosting.title.ilike(pattern, escape="\\"),  # type: ignore[attr-defined]
-                Company.name.ilike(pattern, escape="\\"),  # type: ignore[attr-defined]
-            ),
+            _title_or_company_contains(term),
         )
         .options(
             selectinload(JobPosting.company),
