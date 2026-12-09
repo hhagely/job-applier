@@ -23,9 +23,16 @@ let webServer = null;
 let pdfServer = null;
 let mainWindow = null;
 // The URL the main window loads, set once boot() has the backend and web server
-// up. Null until then, which is how the macOS Dock `activate` handler knows a
-// window can't be made yet.
+// up. Null until then, which is how revealWindow() (behind the macOS Dock
+// `activate` and the `second-instance` handlers) knows a window can't be made yet.
 let appUrl = null;
+// Hot-reload dev mode (`make electron-dev`): an external orchestrator already
+// runs the backend (uvicorn --reload) and the Vite dev server, passing their
+// locations in via env. Electron then points the window at Vite for renderer
+// HMR and reuses the given API base — it does not spawn or own the backend, so
+// there's no second, unused backend fighting over the same SQLite file.
+const devUrl = process.env.JOB_APPLIER_DEV_URL || null;
+const externalApiBase = devUrl ? process.env.JOB_APPLIER_API_BASE || null : null;
 // Last auto-update event pushed to the renderer, cached so a window that loads
 // (or reloads) after an event still gets the current state via `updater:state`.
 let lastUpdaterEvent = { type: 'idle' };
@@ -441,14 +448,6 @@ async function loadWithRetry(win, url, { attempts = 40, delayMs = 250 } = {}) {
 }
 
 async function boot() {
-	// Hot-reload dev mode (`make electron-dev`): an external orchestrator already
-	// runs the backend (uvicorn --reload) and the Vite dev server, passing their
-	// locations in via env. Electron then points the window at Vite for renderer
-	// HMR and reuses the given API base — it does not spawn or own the backend, so
-	// there's no second, unused backend fighting over the same SQLite file.
-	const devUrl = process.env.JOB_APPLIER_DEV_URL;
-	const externalApiBase = devUrl ? process.env.JOB_APPLIER_API_BASE : null;
-
 	let apiBase;
 	if (externalApiBase) {
 		apiBase = externalApiBase;
@@ -618,10 +617,10 @@ function revealWindow() {
 // Only one copy runs at a time: two would each start a backend on the same data
 // dir and race its startup migrations, and the loser exits. A copy that doesn't
 // get the lock quits before spawning anything. Hot-reload dev (`make
-// electron-dev`) skips the lock: it starts no backend of its own, and
-// electronmon's relaunch must never find the old process still holding it.
-const ownsBackend = !process.env.JOB_APPLIER_DEV_URL;
-if (ownsBackend && !app.requestSingleInstanceLock()) {
+// electron-dev`) skips the lock when it reuses an external backend: it starts
+// none of its own, and electronmon's relaunch must never find the old process
+// still holding the lock.
+if (!externalApiBase && !app.requestSingleInstanceLock()) {
 	app.quit();
 } else {
 	registerWindowIpc();
