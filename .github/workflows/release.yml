@@ -11,10 +11,13 @@
 # changes.
 name: Release
 
+# workflow_dispatch builds and checks every installer from a branch without
+# publishing anything: the upload step runs only for a tag.
 on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -139,6 +142,17 @@ jobs:
         run: |
           npm ci
           scripts/build_with_retry.sh --publish never
+
+      # Start the unpacked app's backend against a temp data dir and require
+      # /api/health, the Windows counterpart of the macOS smoke check below.
+      # Nothing has been uploaded yet, so a backend that can't start never ships.
+      - name: Smoke-test Windows backend
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: >-
+          desktop/scripts/smoke_win_backend.ps1
+          -Backend desktop/dist/win-unpacked/resources/backend/job-applier-backend.exe
+          -Port 18733
 
       # macOS ships signed + notarized; an unsigned Mac build can't auto-update and
       # Gatekeeper blocks it. Fail early, before the long build, if a secret is
@@ -277,6 +291,7 @@ jobs:
       # Only reached if the guard passed. Upload the exact artifacts the guard
       # validated to a DRAFT release for the tag (author publishes after review).
       - name: Upload installers to draft release
+        if: github.ref_type == 'tag'
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
