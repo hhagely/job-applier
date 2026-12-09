@@ -36,6 +36,7 @@ afterPack: scripts/fuses.mjs
 # tooling (electron, electron-builder). Keep runtime deps in "dependencies".
 files:
   - main.js
+  - backend-log.js
   - preload.js
   - package.json
 

@@ -10,6 +10,8 @@ The desktop app is being built on the long-lived `desktop-app` branch, one PR pe
 
 Only one copy of the app runs at a time: `main.js` takes Electron's single-instance lock, so a second launch quits before starting a backend and brings the first copy's window forward. `make electron-dev` skips the lock (it reuses the external backend, and electronmon's relaunch must not collide with the old process); `make electron` and the packaged app take it, with separate locks because their app names differ.
 
+The packaged app writes the backend's stdout/stderr to `logs/backend.log` in the data dir (`JOB_APPLIER_DATA_DIR`, else `app.getPath('userData')`), moving the previous run's to `backend.prev.log` at launch; the "Backend exited unexpectedly" dialog shows the path and the log's last lines. Dev runs keep the output in the terminal. Backups don't include `logs/`.
+
 External `http(s)` links open in the OS browser via `shell.openExternal` (a window-open + `will-navigate` handler in `main.js`); internal `127.0.0.1`/`localhost` URLs stay in-app.
 
 ## Electron version

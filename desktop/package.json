@@ -29,6 +29,7 @@
 	"electronmon": {
 		"patterns": [
 			"main.js",
+			"backend-log.js",
 			"preload.js"
 		]
 	},
