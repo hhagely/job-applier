@@ -1,4 +1,4 @@
-// Small helpers main.js and the backend module share: loopback ports, the login
+// Small helpers shared by the shell's modules: loopback ports, the login
 // shell's PATH, and waiting for the backend's health check. Plain Node, no
 // Electron state.
 
