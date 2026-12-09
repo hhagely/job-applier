@@ -14,6 +14,22 @@ from job_applier.models.db import SourceSlug
 from job_applier.sources import refresh
 
 
+@pytest.fixture(autouse=True)
+def _fresh_data_dir(tmp_path, monkeypatch):
+    """A data dir no other test has prepared, so both runs meet a missing schema
+    and empty seed tables. The session-wide isolation dir is shared, and earlier
+    tests have already run prepare_data on it."""
+    from job_applier.config import settings
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "db_path", tmp_path / "jobs.db")
+    monkeypatch.setattr(settings, "resumes_dir", tmp_path / "resumes")
+    monkeypatch.setattr(settings, "applications_dir", tmp_path / "applications")
+    monkeypatch.setattr(db, "_engine", None)
+    yield
+    db.dispose_engine()
+
+
 def _slug_count() -> int:
     with Session(db.engine()) as session:
         return session.exec(select(func.count()).select_from(SourceSlug)).one()
