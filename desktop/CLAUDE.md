@@ -8,6 +8,8 @@ The desktop app is being built on the long-lived `desktop-app` branch, one PR pe
 
 `make electron` runs the dev shell (Phase 6) — it builds the web bundle and serves it in-process, so a UI tweak means a full rebuild + restart. For active development use `make electron-dev` instead: it runs the backend (`uvicorn --reload`) + the Vite dev server + Electron under `electronmon` concurrently, so Svelte/CSS edits hot-reload in place and `main.js`/`preload.js` edits auto-restart Electron. That path keys off `main.js` reading `JOB_APPLIER_DEV_URL` (point the window at Vite) + `JOB_APPLIER_API_BASE` (reuse the external backend instead of spawning its own).
 
+The packaged app writes the backend's stdout/stderr to `logs/backend.log` in the data dir (`app.getPath('userData')`), moving the previous run's to `backend.prev.log` at launch; the "Backend exited unexpectedly" dialog shows the path and the log's last lines. Dev runs keep the output in the terminal. Backups don't include `logs/`.
+
 External `http(s)` links open in the OS browser via `shell.openExternal` (a window-open + `will-navigate` handler in `main.js`); internal `127.0.0.1`/`localhost` URLs stay in-app.
 
 ## Electron version
