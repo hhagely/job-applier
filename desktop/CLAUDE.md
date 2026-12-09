@@ -8,6 +8,8 @@ The desktop app is being built on the long-lived `desktop-app` branch, one PR pe
 
 `make electron` runs the dev shell (Phase 6) — it builds the web bundle and serves it in-process, so a UI tweak means a full rebuild + restart. For active development use `make electron-dev` instead: it runs the backend (`uvicorn --reload`) + the Vite dev server + Electron under `electronmon` concurrently, so Svelte/CSS edits hot-reload in place and `main.js`/`preload.js` edits auto-restart Electron. That path keys off `main.js` reading `JOB_APPLIER_DEV_URL` (point the window at Vite) + `JOB_APPLIER_API_BASE` (reuse the external backend instead of spawning its own).
 
+Only one copy of the app runs at a time: `main.js` takes Electron's single-instance lock, so a second launch quits before starting a backend and brings the first copy's window forward. `make electron-dev` skips the lock (it reuses the external backend, and electronmon's relaunch must not collide with the old process); `make electron` and the packaged app take it, with separate locks because their app names differ.
+
 External `http(s)` links open in the OS browser via `shell.openExternal` (a window-open + `will-navigate` handler in `main.js`); internal `127.0.0.1`/`localhost` URLs stay in-app.
 
 ## Electron version
