@@ -1,3 +1,5 @@
+import sqlite3
+import time
 from collections.abc import Iterator
 from datetime import datetime, timezone
 from enum import Enum
@@ -413,15 +415,40 @@ def engine():
         # holds its read transaction open for the ~45s of the LLM call before it
         # commits. WAL lets readers and the single writer coexist, and a busy
         # timeout makes a contending writer wait for the lock instead of erroring.
+        # The timeout goes first: switching to WAL needs a lock too, and before
+        # the timeout is set it gets only the driver's default wait.
         @event.listens_for(_engine, "connect")
         def _set_sqlite_pragmas(dbapi_conn, _record):  # noqa: ANN001
             cur = dbapi_conn.cursor()
-            cur.execute("PRAGMA journal_mode=WAL")
-            cur.execute("PRAGMA busy_timeout=30000")  # ms; wait up to 30s for the lock
+            cur.execute(f"PRAGMA busy_timeout={_BUSY_TIMEOUT_MS}")
+            _switch_to_wal(cur)
             cur.execute("PRAGMA synchronous=NORMAL")  # safe + faster under WAL
             cur.close()
 
     return _engine
+
+
+_BUSY_TIMEOUT_MS = 30_000
+
+
+def _switch_to_wal(cur: sqlite3.Cursor) -> None:
+    """Put the database in WAL mode, retrying while another process holds it.
+
+    The busy timeout doesn't cover every case: when two processes open a
+    brand-new file at once (two backends starting together), SQLite can answer
+    the WAL switch with "database is locked" immediately rather than wait, to
+    avoid a deadlock. So retry until the same deadline the busy timeout uses.
+    Once the file is in WAL mode the pragma is a no-op and never contends.
+    """
+    deadline = time.monotonic() + _BUSY_TIMEOUT_MS / 1000
+    while True:
+        try:
+            cur.execute("PRAGMA journal_mode=WAL")
+            return
+        except sqlite3.OperationalError as exc:
+            if "locked" not in str(exc) or time.monotonic() >= deadline:
+                raise
+            time.sleep(0.05)
 
 
 def dispose_engine() -> None:
