@@ -1,5 +1,8 @@
 """Bringing the data dir up to this version: the one sequence both app launch and
-a backup restore run, so a fix-up added for one can't be skipped by the other."""
+a backup restore run, so a fix-up added for one can't be skipped by the other.
+
+It runs under ``data_dir_lock``, an OS file lock on ``<data_dir>/.startup.lock``,
+so two processes starting on one data dir take turns instead of racing."""
 
 from __future__ import annotations
 
@@ -13,7 +16,10 @@ from pathlib import Path
 from job_applier.config import settings
 
 LOCK_NAME = ".startup.lock"
-LOCK_TIMEOUT_SECONDS = 60.0
+# Below the desktop shell's 30 s health wait (its waitForHealth), so
+# a launch stuck on the lock fails with StartupLockTimeout, which names the lock
+# file, before the shell gives up with its generic "did not become healthy" dialog.
+LOCK_TIMEOUT_SECONDS = 25.0
 _POLL_SECONDS = 0.1
 
 
