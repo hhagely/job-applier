@@ -1,7 +1,9 @@
 # Release build + publish (Phase 7, Workstream D). Separate from ci.yml (tests),
-# which stays untouched. Triggered by pushing a v* tag; builds the installer on a
-# NATIVE runner per OS (PyInstaller can't cross-compile the sidecar), runs the
-# data-isolation guard, then uploads to a draft GitHub Release for the tag.
+# which stays untouched. Triggered by pushing a v* tag, or by hand
+# (workflow_dispatch) to build and check a branch without publishing. Builds the
+# installer on a NATIVE runner per OS (PyInstaller can't cross-compile the
+# sidecar), smoke-tests the backend, runs the data-isolation guard, then, for a
+# tag only, uploads to a draft GitHub Release.
 #
 # DATA ISOLATION (Workstream A2): this workflow does a clean checkout and NEVER
 # copies or restores data/ or applications/ into the runner. The author's personal
@@ -11,10 +13,13 @@
 # changes.
 name: Release
 
+# workflow_dispatch builds and checks every installer from a branch without
+# publishing anything: the upload step runs only for a tag.
 on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -139,6 +144,17 @@ jobs:
         run: |
           npm ci
           scripts/build_with_retry.sh --publish never
+
+      # Start the unpacked app's backend against a temp data dir and require
+      # /api/health, the Windows counterpart of the macOS smoke check below.
+      # Nothing has been uploaded yet, so a backend that can't start never ships.
+      - name: Smoke-test Windows backend
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: >-
+          desktop/scripts/smoke_win_backend.ps1
+          -Backend desktop/dist/win-unpacked/resources/backend/job-applier-backend.exe
+          -Port 18733
 
       # macOS ships signed + notarized; an unsigned Mac build can't auto-update and
       # Gatekeeper blocks it. Fail early, before the long build, if a secret is
@@ -274,9 +290,12 @@ jobs:
       - name: Data-isolation guard
         run: uv run python desktop/scripts/check_no_personal_data.py desktop/dist
 
-      # Only reached if the guard passed. Upload the exact artifacts the guard
-      # validated to a DRAFT release for the tag (author publishes after review).
+      # Only reached if the guard passed, and only for a tag: a workflow_dispatch
+      # run from a branch builds and checks but uploads nothing. Upload the exact
+      # artifacts the guard validated to a DRAFT release for the tag (author
+      # publishes after review).
       - name: Upload installers to draft release
+        if: github.ref_type == 'tag'
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
