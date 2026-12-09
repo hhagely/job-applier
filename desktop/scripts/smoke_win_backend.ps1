@@ -32,6 +32,7 @@ $proc = Start-Process -FilePath $Backend -PassThru -NoNewWindow `
 $null = $proc.Handle
 
 $healthy = $false
+$lastError = $null
 $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
 while ((Get-Date) -lt $deadline) {
 	try {
@@ -42,7 +43,8 @@ while ((Get-Date) -lt $deadline) {
 			break
 		}
 	} catch {
-		# Not listening yet.
+		# Usually not listening yet; kept in case it never gets healthy.
+		$lastError = $_.Exception.Message
 	}
 	if ($proc.HasExited) { break }
 	Start-Sleep -Seconds 1
@@ -50,7 +52,8 @@ while ((Get-Date) -lt $deadline) {
 
 $exited = $proc.HasExited
 if (-not $exited) {
-	Stop-Process -Id $proc.Id -Force
+	# It can still exit on its own between the check and the stop.
+	Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
 }
 $proc.WaitForExit(10000) | Out-Null
 
@@ -64,7 +67,7 @@ if ($healthy) {
 	if ($exited) {
 		Write-Output "::error::Windows backend exited with code $($proc.ExitCode) before answering /api/health"
 	} else {
-		Write-Output "::error::Windows backend did not answer /api/health within $TimeoutSeconds s"
+		Write-Output "::error::Windows backend did not answer /api/health within $TimeoutSeconds s (last error: $lastError)"
 	}
 }
 
