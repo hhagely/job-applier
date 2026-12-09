@@ -34,8 +34,8 @@ const externalApiBase = devUrl ? process.env.JOB_APPLIER_API_BASE || null : null
 // Electron's loadURL() rejects whenever a navigation is aborted or the target
 // isn't reachable yet (ERR_ABORTED, ERR_CONNECTION_REFUSED). Against the Vite
 // dev server that's routine: when electronmon relaunches us after an edit to
-// one of the shell's modules, Vite may be mid-HMR/restart for a beat. Letting that rejection escape
-// boot() turns it (under Node's default --unhandled-rejections=throw) into an
+// one of the shell's modules, Vite may be mid-HMR/restart for a beat. Letting
+// that rejection escape boot() turns it (under Node's default --unhandled-rejections=throw) into an
 // uncaught exception, which the electronmon hook latches as "errored" and then
 // refuses to auto-relaunch until the next file change — i.e. the app closes on
 // hot-reload and stays closed. So retry transient load failures instead.
