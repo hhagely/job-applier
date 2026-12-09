@@ -23,9 +23,16 @@ let webServer = null;
 let pdfServer = null;
 let mainWindow = null;
 // The URL the main window loads, set once boot() has the backend and web server
-// up. Null until then, which is how the macOS Dock `activate` handler knows a
-// window can't be made yet.
+// up. Null until then, which is how revealWindow() (behind the macOS Dock
+// `activate` and the `second-instance` handlers) knows a window can't be made yet.
 let appUrl = null;
+// Hot-reload dev mode (`make electron-dev`): an external orchestrator already
+// runs the backend (uvicorn --reload) and the Vite dev server, passing their
+// locations in via env. Electron then points the window at Vite for renderer
+// HMR and reuses the given API base — it does not spawn or own the backend, so
+// there's no second, unused backend fighting over the same SQLite file.
+const devUrl = process.env.JOB_APPLIER_DEV_URL || null;
+const externalApiBase = devUrl ? process.env.JOB_APPLIER_API_BASE || null : null;
 // Last auto-update event pushed to the renderer, cached so a window that loads
 // (or reloads) after an event still gets the current state via `updater:state`.
 let lastUpdaterEvent = { type: 'idle' };
@@ -441,14 +448,6 @@ async function loadWithRetry(win, url, { attempts = 40, delayMs = 250 } = {}) {
 }
 
 async function boot() {
-	// Hot-reload dev mode (`make electron-dev`): an external orchestrator already
-	// runs the backend (uvicorn --reload) and the Vite dev server, passing their
-	// locations in via env. Electron then points the window at Vite for renderer
-	// HMR and reuses the given API base — it does not spawn or own the backend, so
-	// there's no second, unused backend fighting over the same SQLite file.
-	const devUrl = process.env.JOB_APPLIER_DEV_URL;
-	const externalApiBase = devUrl ? process.env.JOB_APPLIER_API_BASE : null;
-
 	let apiBase;
 	if (externalApiBase) {
 		apiBase = externalApiBase;
@@ -599,24 +598,10 @@ function shutdown() {
 	}
 }
 
-registerWindowIpc();
-registerBackupIpc();
-registerUpdaterIpc();
-// Guard the whole boot chain: a rejection here (failed dev-server load, web
-// handler import, etc.) must not surface as an uncaught exception, or the
-// electronmon dev hook latches "errored" and stops auto-relaunching after a
-// hot reload. Fail loudly and quit instead of dying silently mid-restart.
-app.whenReady()
-	.then(boot)
-	.catch((err) => {
-		dialog.showErrorBox('job-applier', `Startup failed:\n${err?.stack || err}`);
-		app.quit();
-	});
-app.on('before-quit', shutdown);
-// macOS: clicking the Dock icon fires `activate`. Bring the window forward, or
-// make one if none is open. Do nothing while boot is still starting the backend
-// (boot creates the window itself) or while the app is quitting.
-app.on('activate', () => {
+// Bring the main window forward, or make one if none is open. Does nothing while
+// boot is still starting the backend (boot creates the window itself) or while
+// the app is quitting.
+function revealWindow() {
 	if (app.isQuitting || !appUrl) return;
 	if (mainWindow && !mainWindow.isDestroyed()) {
 		if (mainWindow.isMinimized()) mainWindow.restore();
@@ -627,15 +612,46 @@ app.on('activate', () => {
 	createWindow().catch((err) => {
 		dialog.showErrorBox('job-applier', `Could not open the window:\n${err?.stack || err}`);
 	});
-});
-// Note for anyone reproducing the print path in a standalone script: printToPDF
-// spawns a short-lived BrowserWindow, and on the default (no handler) behavior
-// Electron quits once the last window closes. In the app that never bites because
-// mainWindow outlives every print window, but a harness with no main window will
-// see its FIRST print succeed and every later one fail with ERR_FAILED (-2) as the
-// app tears down. Add a no-op window-all-closed handler there; it is not an
-// Electron-version regression.
-app.on('window-all-closed', () => {
-	shutdown();
+}
+
+// Only one copy runs at a time: two would each start a backend on the same data
+// dir and race its startup migrations, and the loser exits. A copy that doesn't
+// get the lock quits before spawning anything. Hot-reload dev (`make
+// electron-dev`) skips the lock when it reuses an external backend: it starts
+// none of its own, and electronmon's relaunch must never find the old process
+// still holding the lock.
+if (!externalApiBase && !app.requestSingleInstanceLock()) {
 	app.quit();
-});
+} else {
+	registerWindowIpc();
+	registerBackupIpc();
+	registerUpdaterIpc();
+	// Guard the whole boot chain: a rejection here (failed dev-server load, web
+	// handler import, etc.) must not surface as an uncaught exception, or the
+	// electronmon dev hook latches "errored" and stops auto-relaunching after a
+	// hot reload. Fail loudly and quit instead of dying silently mid-restart.
+	app.whenReady()
+		.then(boot)
+		.catch((err) => {
+			dialog.showErrorBox('job-applier', `Startup failed:\n${err?.stack || err}`);
+			app.quit();
+		});
+	app.on('before-quit', shutdown);
+	// macOS: clicking the Dock icon fires `activate`.
+	app.on('activate', revealWindow);
+	// A second launch (a double-click on the shortcut while this copy is still
+	// starting, or the installer's "Run job-applier" alongside a running copy) has
+	// already quit before spawning anything; bring this copy's window forward.
+	app.on('second-instance', revealWindow);
+	// Note for anyone reproducing the print path in a standalone script: printToPDF
+	// spawns a short-lived BrowserWindow, and on the default (no handler) behavior
+	// Electron quits once the last window closes. In the app that never bites because
+	// mainWindow outlives every print window, but a harness with no main window will
+	// see its FIRST print succeed and every later one fail with ERR_FAILED (-2) as the
+	// app tears down. Add a no-op window-all-closed handler there; it is not an
+	// Electron-version regression.
+	app.on('window-all-closed', () => {
+		shutdown();
+		app.quit();
+	});
+}
