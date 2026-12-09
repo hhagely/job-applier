@@ -1,7 +1,9 @@
 # Release build + publish (Phase 7, Workstream D). Separate from ci.yml (tests),
-# which stays untouched. Triggered by pushing a v* tag; builds the installer on a
-# NATIVE runner per OS (PyInstaller can't cross-compile the sidecar), runs the
-# data-isolation guard, then uploads to a draft GitHub Release for the tag.
+# which stays untouched. Triggered by pushing a v* tag, or by hand
+# (workflow_dispatch) to build and check a branch without publishing. Builds the
+# installer on a NATIVE runner per OS (PyInstaller can't cross-compile the
+# sidecar), smoke-tests the backend, runs the data-isolation guard, then, for a
+# tag only, uploads to a draft GitHub Release.
 #
 # DATA ISOLATION (Workstream A2): this workflow does a clean checkout and NEVER
 # copies or restores data/ or applications/ into the runner. The author's personal
@@ -288,8 +290,10 @@ jobs:
       - name: Data-isolation guard
         run: uv run python desktop/scripts/check_no_personal_data.py desktop/dist
 
-      # Only reached if the guard passed. Upload the exact artifacts the guard
-      # validated to a DRAFT release for the tag (author publishes after review).
+      # Only reached if the guard passed, and only for a tag: a workflow_dispatch
+      # run from a branch builds and checks but uploads nothing. Upload the exact
+      # artifacts the guard validated to a DRAFT release for the tag (author
+      # publishes after review).
       - name: Upload installers to draft release
         if: github.ref_type == 'tag'
         shell: bash
