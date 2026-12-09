@@ -1,7 +1,7 @@
 # Check that a packaged Windows app's backend sidecar starts and serves the API.
 #
 # The Windows counterpart of smoke_mac_backend.sh: run the frozen backend from
-# the unpacked build against a throwaway data dir, the same way main.js spawns
+# the unpacked build against a throwaway data dir, the same way backend.js spawns
 # it, and fail unless /api/health answers 200 in time. On failure, print the
 # backend's output.
 #

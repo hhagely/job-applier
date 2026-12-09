@@ -3,7 +3,7 @@
 # architecture and serves the API.
 #
 # The backend runs from the app bundle against a throwaway data dir, the same
-# way main.js spawns it. On an Apple Silicon runner an x86_64 backend runs under
+# way backend.js spawns it. On an Apple Silicon runner an x86_64 backend runs under
 # Rosetta, so this also proves the Intel build starts.
 #
 # Usage: smoke_mac_backend.sh <path/to/job-applier.app> <arm64|x86_64> <port>

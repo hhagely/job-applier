@@ -29,6 +29,8 @@ afterPack: scripts/fuses.mjs
 # built SvelteKit server ride along as unpacked resources. The backend is listed
 # per platform below (each platform's list is added to this one), because macOS
 # builds two architectures and takes each one's backend from its own folder.
+# Every module main.js requires must be listed, or the packaged app fails at
+# `require` (it's also mirrored in package.json's electronmon.patterns).
 # NOTE: this list scopes the app's OWN source only. electron-builder additionally
 # bundles every *production* dependency from node_modules automatically — that's how
 # electron-updater (the one runtime dep, in package.json "dependencies") ships. Do
@@ -36,7 +38,14 @@ afterPack: scripts/fuses.mjs
 # tooling (electron, electron-builder). Keep runtime deps in "dependencies".
 files:
   - main.js
+  - backend.js
   - backend-log.js
+  - ipc.js
+  - links.js
+  - pdf.js
+  - updater.js
+  - util.js
+  - web-server.js
   - preload.js
   - package.json
 
@@ -131,7 +140,7 @@ nsis:
   # Wipe the user's data (jobs.db, resumes/, drafts, settings) on a real uninstall.
   # The bundled uninstaller RMDir's "$APPDATA\<package.json name>" — i.e.
   # %APPDATA%\job-applier-desktop, where the backend's JOB_APPLIER_DATA_DIR points
-  # in production (app.getPath('userData'), see desktop/main.js). NOTE: the folder
+  # in production (app.getPath('userData'), see desktop/backend.js). NOTE: the folder
   # is named after the app package name (job-applier-desktop), NOT productName
   # (job-applier), which is why nothing was being cleaned before. The template
   # guards this with `${ifNot} ${isUpdated}`, so in-place auto-updates keep data;

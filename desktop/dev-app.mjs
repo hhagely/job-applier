@@ -9,7 +9,7 @@
 // bare Node: no GUI, and `require('electron')` returns the *path string* to the
 // binary instead of the API object. Every `.app` lookup then reads as undefined,
 // and the first one to run wins the crash — today that's electron-updater's
-// eager `autoUpdater` getter at the top of main.js:
+// eager `autoUpdater` getter, loaded via updater.js at the top of main.js:
 //
 //     TypeError: Cannot read properties of undefined (reading 'getVersion')
 //

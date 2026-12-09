@@ -5,7 +5,7 @@
 import { browser } from '$app/environment';
 
 // Auto-update events streamed from the main process (electron-updater). Mirrors the
-// payloads sent in desktop/main.js. `idle` is the pre-check resting state.
+// payloads sent in desktop/updater.js. `idle` is the pre-check resting state.
 export type UpdaterEventType =
 	| 'idle'
 	| 'checking'
