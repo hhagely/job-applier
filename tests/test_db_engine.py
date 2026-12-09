@@ -37,10 +37,9 @@ def test_busy_timeout_applies_to_a_second_connection(tmp_path, monkeypatch):
 
 
 def test_wal_switch_waits_for_a_held_lock(tmp_path, monkeypatch):
-    """Switching to WAL needs a lock, so it must run after the busy timeout is
-    set. The driver's own timeout is zeroed here so busy_timeout is the only
-    wait: in the old order the switch failed at once while another process
-    (a second backend starting up) held the file."""
+    """The first connection to a file another process holds (a second backend
+    starting up) waits for it rather than failing. The driver's own timeout is
+    zeroed so its default wait can't be what saves it."""
     import sqlite3
     import threading
 
@@ -70,3 +69,81 @@ def test_wal_switch_waits_for_a_held_lock(tmp_path, monkeypatch):
         release.join()
         holder.close()
         models.db.dispose_engine()
+
+
+def test_busy_timeout_is_set_before_the_wal_switch(tmp_path, monkeypatch):
+    """Switching to WAL needs a lock too, so the timeout must already be in
+    force when it runs; before it's set the switch gets only the driver's
+    default wait."""
+    from job_applier import models
+
+    seen = []
+    real_switch = models.db._switch_to_wal
+
+    def spy(cur):  # noqa: ANN001, ANN202
+        seen.append(cur.execute("PRAGMA busy_timeout").fetchone()[0])
+        real_switch(cur)
+
+    monkeypatch.setattr(models.db, "_switch_to_wal", spy)
+    eng = _fresh_engine(tmp_path, monkeypatch)
+    with eng.connect():
+        pass
+
+    assert seen == [30000]
+
+
+class _ScriptedCursor:
+    """Raises the scripted errors in turn from execute(), then succeeds."""
+
+    def __init__(self, errors):  # noqa: ANN001
+        self.errors = list(errors)
+        self.calls = 0
+
+    def execute(self, _sql):  # noqa: ANN001, ANN202
+        self.calls += 1
+        if self.errors:
+            raise self.errors.pop(0)
+
+
+def test_wal_switch_retries_a_lock_until_it_clears(monkeypatch):
+    import sqlite3
+
+    from job_applier import models
+
+    monkeypatch.setattr(models.db.time, "sleep", lambda _s: None)
+    cur = _ScriptedCursor([sqlite3.OperationalError("database is locked")] * 2)
+
+    models.db._switch_to_wal(cur)
+
+    assert cur.calls == 3
+
+
+def test_wal_switch_raises_other_errors_at_once(monkeypatch):
+    import sqlite3
+
+    import pytest
+
+    from job_applier import models
+
+    monkeypatch.setattr(models.db.time, "sleep", lambda _s: None)
+    cur = _ScriptedCursor([sqlite3.OperationalError("disk I/O error")])
+
+    with pytest.raises(sqlite3.OperationalError, match="disk I/O"):
+        models.db._switch_to_wal(cur)
+    assert cur.calls == 1
+
+
+def test_wal_switch_gives_up_at_the_deadline(monkeypatch):
+    import sqlite3
+
+    import pytest
+
+    from job_applier import models
+
+    monkeypatch.setattr(models.db.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(models.db, "_BUSY_TIMEOUT_MS", 0)
+    cur = _ScriptedCursor([sqlite3.OperationalError("database is locked")] * 100)
+
+    with pytest.raises(sqlite3.OperationalError, match="locked"):
+        models.db._switch_to_wal(cur)
+    assert cur.calls == 1
