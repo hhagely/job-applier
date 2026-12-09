@@ -88,3 +88,52 @@ def test_entry_threads_port_to_uvicorn_without_reload(monkeypatch):
     assert captured["port"] == 54321
     assert captured["reload"] is False
     assert captured["host"] == "127.0.0.1"
+
+
+def test_entry_sends_missing_streams_to_the_named_log(monkeypatch, tmp_path):
+    """A windowed build can start with no stdout/stderr; the startup traceback
+    must still reach the log the "backend exited" dialog points at."""
+    import sys
+
+    log = tmp_path / "backend.log"
+    log.write_text("from Electron\n", encoding="utf-8")
+    monkeypatch.setenv("JOB_APPLIER_BACKEND_LOG", str(log))
+    monkeypatch.setattr(sys, "stdout", None)
+    monkeypatch.setattr(sys, "stderr", None)
+
+    _load_entry()._attach_log()
+    try:
+        assert sys.stdout is sys.stderr
+        print("to stdout")
+        sys.stderr.write("to stderr\n")
+    finally:
+        sys.stdout.close()
+
+    assert log.read_text(encoding="utf-8") == "from Electron\nto stdout\nto stderr\n"
+
+
+@pytest.mark.parametrize("case", ["no-env", "streams-present", "unopenable"])
+def test_entry_leaves_streams_alone(monkeypatch, tmp_path, case):
+    import io
+    import sys
+
+    out, err = io.StringIO(), io.StringIO()
+    monkeypatch.setattr(sys, "stdout", out)
+    monkeypatch.setattr(sys, "stderr", err)
+    if case == "no-env":
+        monkeypatch.delenv("JOB_APPLIER_BACKEND_LOG", raising=False)
+        monkeypatch.setattr(sys, "stdout", None)
+        out = None
+    elif case == "streams-present":
+        monkeypatch.setenv("JOB_APPLIER_BACKEND_LOG", str(tmp_path / "backend.log"))
+    else:
+        # A directory can't be opened as a file: the backend starts anyway.
+        monkeypatch.setenv("JOB_APPLIER_BACKEND_LOG", str(tmp_path))
+        monkeypatch.setattr(sys, "stdout", None)
+        out = None
+
+    _load_entry()._attach_log()
+
+    assert sys.stdout is out
+    assert sys.stderr is err
+    assert not (tmp_path / "backend.log").exists()

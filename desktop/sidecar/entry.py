@@ -2,8 +2,11 @@
 
 Electron spawns the frozen binary with ``JOB_APPLIER_API_PORT`` and
 ``JOB_APPLIER_DATA_DIR`` set; this runs the FastAPI app in production mode (no
-reload) on that port. Kept deliberately tiny so PyInstaller's analysis starts
-from a clean, explicit root.
+reload) on that port. In the packaged app Electron also names its log file in
+``JOB_APPLIER_BACKEND_LOG``; if a windowed build starts with no stdout/stderr,
+``_attach_log`` sends output there so a startup traceback still reaches it.
+Kept deliberately tiny so PyInstaller's analysis starts from a clean, explicit
+root.
 """
 
 from __future__ import annotations
