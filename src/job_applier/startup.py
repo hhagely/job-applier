@@ -82,6 +82,8 @@ def data_dir_lock(timeout: float = LOCK_TIMEOUT_SECONDS) -> Iterator[None]:
 
     Raises:
         StartupLockTimeout: the lock was still held after ``timeout`` seconds.
+        OSError: the lock file couldn't be opened or locked for a reason other
+            than another holder.
     """
     data_dir = Path(settings.data_dir)
     data_dir.mkdir(parents=True, exist_ok=True)
