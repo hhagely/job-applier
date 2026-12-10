@@ -19,7 +19,7 @@ from sqlmodel import Session, select
 
 from job_applier.models.db import BlacklistedCompany, SourceSlug
 from job_applier.sources import discover
-from job_applier.sources.refresh import board_is_searched, searched_countries
+from job_applier.sources.scope import board_is_searched, searched_countries
 
 
 class WatchedCompanyError(ValueError):

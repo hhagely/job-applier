@@ -149,7 +149,7 @@ def prepare_data() -> Prepared:
     """
     from job_applier import profiles
     from job_applier.models.db import create_db_and_tables
-    from job_applier.sources.refresh import seed_if_empty
+    from job_applier.sources.seeding import seed_if_empty
 
     with data_dir_lock():
         create_db_and_tables()

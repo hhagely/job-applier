@@ -25,7 +25,7 @@ from job_applier.sources.jibe import JibeSource
 from job_applier.sources.lever import LeverSource
 from job_applier.sources.oracle import OracleSource
 from job_applier.sources.pinpoint import PinpointSource
-from job_applier.sources.refresh import board_is_searched, searched_countries
+from job_applier.sources.scope import board_is_searched, searched_countries
 from job_applier.sources.remoteok import RemoteOKSource
 from job_applier.sources.smartrecruiters import SmartRecruitersSource
 from job_applier.sources.teamtailor import TeamtailorSource

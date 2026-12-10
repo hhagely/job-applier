@@ -515,7 +515,7 @@ every board gets a turn over several runs. Re-verifying spends the same allowanc
 so a scrape soon after may get nothing from Workable.
 
 Sources differ in what counts as proof a board is real, so `board_exists()` in
-[refresh.py](src/job_applier/sources/refresh.py) holds the rule for both
+[verify.py](src/job_applier/sources/verify.py) holds the rule for both
 discovery and the manual add. Greenhouse, Lever, Ashby, and Teamtailor 404 a slug
 they don't know, so any 200 is proof — a board with no openings today is a real
 employer who just isn't hiring. SmartRecruiters answers 200 with an empty list for
@@ -571,7 +571,7 @@ Create a file under `src/job_applier/sources/` that implements the
 `SourceAdapter` protocol from `sources/base.py` (one method:
 `fetch() -> Iterable[RawJob]`), then add an instance to `get_all_sources()` in
 `sources/__init__.py`. If the source needs per-company config, add a seed list
-to `companies.py` and a key to `_SEEDS` in `sources/refresh.py`.
+to `companies.py` and a key to `_SEEDS` in `sources/seeding.py`.
 
 ## AI flows
 

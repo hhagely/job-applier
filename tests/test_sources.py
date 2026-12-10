@@ -47,7 +47,8 @@ from job_applier.sources.oracle import _normalize as oracle_normalize
 from job_applier.sources.oracle import _parse_list as oracle_parse_list
 from job_applier.sources.oracle import parse_slug as oracle_parse_slug
 from job_applier.sources import refresh as refresh_mod
-from job_applier.sources.refresh import _valid_slugs
+from job_applier.sources import verify as verify_mod
+from job_applier.sources.seeding import valid_slugs
 from job_applier.sources.pinpoint import _normalize as pinpoint_normalize
 from job_applier.sources.remoteok import _normalize as remoteok_normalize
 from job_applier.sources.teamtailor import _normalize as teamtailor_normalize
@@ -143,23 +144,23 @@ class TestSharedDateParsing:
 
 
 class TestSlugValidation:
-    """`_valid_slugs` drops (and warns about) malformed packed slugs on write so a
+    """`valid_slugs` drops (and warns about) malformed packed slugs on write so a
     bad seed entry surfaces instead of silently never ingesting."""
 
     def test_drops_malformed_workday_slugs(self, caplog):
         good = "acme|wd1|Careers"  # tenant|region|site
         with caplog.at_level("WARNING"):
-            kept = _valid_slugs("workday", [good, "justtenant", "a|b", "x||z"])
+            kept = valid_slugs("workday", [good, "justtenant", "a|b", "x||z"])
         assert kept == [good]
         assert "malformed workday slug" in caplog.text
 
     def test_drops_malformed_oracle_slugs(self):
         good = "eeho.fa.us2.oraclecloud.com|CX_1|https://careers.acme.com"
-        assert _valid_slugs("oracle", [good, "onlyhost", "h|CX_1"]) == [good]
+        assert valid_slugs("oracle", [good, "onlyhost", "h|CX_1"]) == [good]
 
     def test_passes_non_packed_sources_through_untouched(self):
         slugs = ["stripe", "anything-goes", "a|b|c"]
-        assert _valid_slugs("greenhouse", slugs) == slugs
+        assert valid_slugs("greenhouse", slugs) == slugs
 
 
 class TestSlugDiscoveryParsing:
@@ -232,15 +233,15 @@ class TestSlugDiscoveryParsing:
         # Greenhouse/Lever/Ashby 404 an unknown slug, so a 200 proves the board
         # is real even with nothing posted right now.
         for source in ("greenhouse", "lever", "ashby"):
-            assert refresh_mod.board_exists(source, True, 0) is True
-            assert refresh_mod.board_exists(source, False, None) is False
+            assert verify_mod.board_exists(source, True, 0) is True
+            assert verify_mod.board_exists(source, False, None) is False
 
     def test_board_exists_demands_a_posting_where_200_proves_nothing(self):
         # SmartRecruiters answers 200 for ANY string and Workable keeps
         # abandoned accounts alive, so an empty board there isn't evidence.
         for source in ("smartrecruiters", "workable"):
-            assert refresh_mod.board_exists(source, True, 0) is False
-            assert refresh_mod.board_exists(source, True, 3) is True
+            assert verify_mod.board_exists(source, True, 0) is False
+            assert verify_mod.board_exists(source, True, 3) is True
 
     def test_new_slugs_stays_exact_for_smartrecruiters(self):
         # SmartRecruiters' API IS case-sensitive, so `Visa` and `visa` may be

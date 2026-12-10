@@ -6,7 +6,7 @@ Public per-company endpoint:
 No auth. Returns JSON with a ``jobs`` array. The API accepts a slug in any
 casing, but slugs keep their branded spelling (``Notion``, ``Linear``,
 ``Vercel``) because this adapter shows the slug as the employer name in the
-queue (see ``CASE_PRESERVING_SOURCES`` in ``refresh.py``).
+queue (see ``CASE_PRESERVING_SOURCES`` in ``verify.py``).
 """
 
 from __future__ import annotations

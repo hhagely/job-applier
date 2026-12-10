@@ -44,7 +44,7 @@ MAX_PER_SEARCH = 100
 PAGE_SIZE = 20
 
 
-#: Workday's CXS API wants JSON both ways; shared with refresh.py's verifier.
+#: Workday's CXS API wants JSON both ways; shared with the board verifier (sources/verify.py).
 REQUEST_HEADERS = {
     "Content-Type": "application/json",
     "Accept": "application/json",

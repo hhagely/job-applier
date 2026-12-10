@@ -219,7 +219,7 @@ class SourceSlug(SQLModel, table=True):
     as a company name.
 
     ``countries`` limits when the board is scraped: only while some profile
-    searches one of these alpha-2 codes (``refresh.board_is_searched``). Empty
+    searches one of these alpha-2 codes (``sources.scope.board_is_searched``). Empty
     means always, which is every row but the seed batches that set it.
     """
 

@@ -15,7 +15,7 @@ from sqlmodel import Session, func, select
 from job_applier import cli, startup
 from job_applier.models import db
 from job_applier.models.db import SourceSlug
-from job_applier.sources import refresh
+from job_applier.sources import seeding
 
 
 @pytest.fixture(autouse=True)
@@ -83,7 +83,7 @@ def _assert_seeded_once() -> None:
         }
     assert _slug_count() == len(seeded) > 0
     # A third run finds nothing left to do.
-    assert refresh.seed_if_empty() == 0
+    assert seeding.seed_if_empty() == 0
 
 
 def test_concurrent_prepare_data_both_succeed_with_one_seed(monkeypatch):

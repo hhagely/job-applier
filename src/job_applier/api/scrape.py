@@ -19,7 +19,8 @@ from job_applier.api.schemas import CompanyCoverageOut, StartTaskOut
 from job_applier.contracts import COMPANY_CHECKED_KEY, parse_iso_date
 from job_applier.models.db import SourceSlug, engine, get_session, get_setting, set_setting
 from job_applier.sources import refresh as refresh_mod
-from job_applier.sources.refresh import board_is_searched, refresh_slugs, searched_countries
+from job_applier.sources.refresh import refresh_slugs
+from job_applier.sources.scope import board_is_searched, searched_countries
 
 router = APIRouter(tags=["scrape"])
 

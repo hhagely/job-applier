@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from urllib.parse import urlparse
 
 from job_applier.dedupe import normalize_company
-from job_applier.sources.refresh import (
+from job_applier.sources.verify import (
     CASE_PRESERVING_SOURCES,
     board_exists,
     verify_slugs,
