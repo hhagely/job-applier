@@ -59,6 +59,10 @@ def test_loopback_urls_and_dev_paths_are_defined_once():
         re.compile(r"\bisPackaged\b"): "paths.js",
     }
     for pattern, owner in owners.items():
+        # The owner must still hold it, or a rename would leave this checking nothing.
+        assert pattern.search(
+            (_DESKTOP / owner).read_text(encoding="utf-8")
+        ), f"{pattern.pattern} missing from {owner}"
         offenders = {
             name
             for name in _shell_modules()
