@@ -839,8 +839,10 @@ export const api = {
 			body: JSON.stringify({ job_ids })
 		}),
 
-	suggestRoles: (fetchFn: FetchFn, base: string) =>
-		call<SearchProfile>(fetchFn, base, '/api/ai/suggest-roles', { method: 'POST' }),
+	/** Start a suggest-roles run for the active profile (or get the running one's
+	 *  id). The result lands in the profile's `recommendations_draft`. */
+	startSuggestRoles: (fetchFn: FetchFn, base: string) =>
+		call<{ task_id: string }>(fetchFn, base, '/api/ai/suggest-roles', { method: 'POST' }),
 
 	getUpdate: (fetchFn: FetchFn, base: string) => call<UpdateInfo>(fetchFn, base, '/api/update'),
 

@@ -1,11 +1,31 @@
 import { fireEvent, render, screen } from '@testing-library/svelte';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { SearchProfile } from '$lib/api';
 
 vi.mock('$app/forms', () => ({ enhance: () => ({}) }));
 
 import Page from './+page.svelte';
+import { taskStream } from '$lib/taskStream.svelte';
+import type { TaskSnapshot } from '$lib/api';
+
+function suggestTask(overrides: Partial<TaskSnapshot> = {}): TaskSnapshot {
+	return {
+		id: 't-suggest',
+		kind: 'suggest_roles',
+		ref: '1',
+		status: 'running',
+		done: 0,
+		total: 1,
+		results: [],
+		errors: [],
+		...overrides
+	};
+}
+
+afterEach(() => {
+	taskStream.tasks = {};
+});
 
 function profile(overrides: Partial<SearchProfile> = {}): SearchProfile {
 	return {
@@ -68,6 +88,26 @@ describe('search page Suggest-roles button', () => {
 	it('disables the suggest button without a resume', () => {
 		render(Page, { props: { data: data({ hasResume: false }), form: null } });
 		expect(screen.getByRole('button', { name: /Suggest roles from resume/ })).toBeDisabled();
+	});
+
+	it('shows the suggestion as busy while its task runs, from any page visit', () => {
+		taskStream.tasks = { 't-suggest': suggestTask() };
+		render(Page, { props: { data: data(), form: null } });
+		expect(screen.getByRole('button', { name: /Analyzing resume/ })).toBeDisabled();
+	});
+
+	it("ignores another profile's suggestion run", () => {
+		taskStream.tasks = { 't-suggest': suggestTask({ ref: '2' }) };
+		render(Page, { props: { data: data(), form: null } });
+		expect(screen.getByRole('button', { name: /Suggest roles from resume/ })).toBeEnabled();
+	});
+
+	it('shows why a suggestion run failed', () => {
+		taskStream.tasks = {
+			't-suggest': suggestTask({ status: 'error', errors: ['CLI exited 1'] })
+		};
+		render(Page, { props: { data: data(), form: null } });
+		expect(screen.getByText('Suggestion failed: CLI exited 1')).toBeInTheDocument();
 	});
 
 	it('renders a returned recommendation draft for accept/reject', () => {

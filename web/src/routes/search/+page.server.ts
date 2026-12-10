@@ -142,13 +142,15 @@ export const actions: Actions = {
 		}
 	},
 
-	// Analyze the resume and populate recommendations_draft (never the live fields).
+	// Start analyzing the resume in the background. The run writes
+	// recommendations_draft (never the live fields), and the layout's settle-time
+	// invalidateAll reloads the profile with it.
 	suggest: async ({ fetch }) => {
 		try {
-			const profile = await api.suggestRoles(fetch, serverApiBase());
-			return { ok: true, profile, message: 'Recommendations ready — review below.' };
+			const { task_id } = await api.startSuggestRoles(fetch, serverApiBase());
+			return { task_id };
 		} catch (e) {
-			// 409 when no provider / no resume; 502 on a provider failure.
+			// 409 when no provider / no resume.
 			return fail(failStatus(e), { error: errorReason(e) });
 		}
 	},

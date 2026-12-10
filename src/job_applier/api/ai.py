@@ -14,15 +14,13 @@ import functools
 import json
 from typing import AsyncIterator
 
-from sqlalchemy.exc import OperationalError
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlmodel import Session
 from starlette.responses import StreamingResponse
 
 from job_applier import services
-from job_applier.ai import models, providers, runs, suggest, tasks
+from job_applier.ai import models, providers, runs, tasks
 from job_applier.api.deps import require_ai_ready
-from job_applier.api.profile import profile_out
 from job_applier.api.schemas import (
     AiTestIn,
     AiTestOut,
@@ -31,7 +29,6 @@ from job_applier.api.schemas import (
     ProviderOut,
     ProvidersOut,
     ScorePendingIn,
-    SearchProfileOut,
     SelectProviderIn,
     StartTaskOut,
     TaskOut,
@@ -377,21 +374,24 @@ def start_draft_batch(
     return StartTaskOut(task_id=task_id)
 
 
-@router.post("/suggest-roles", response_model=SearchProfileOut)
+@router.post("/suggest-roles", response_model=StartTaskOut)
 def suggest_roles_endpoint(
     session: Session = Depends(get_session),
     provider: str = Depends(require_ai_ready),
-) -> SearchProfileOut:
+) -> StartTaskOut:
+    """Start a suggest-roles run for the current profile, or return the one already
+    running. The CLI call takes a minute or more, so it runs as a background task
+    on the AI lane rather than holding the request (and the user's form) open; the
+    result lands in ``recommendations_draft``."""
+    profile_id = session_profile_id(session)
+    existing = tasks.active_task(tasks.SUGGEST_ROLES, profile_id)
+    if existing is not None:
+        return StartTaskOut(task_id=existing.id)
     model = models.generation_model(session, provider)
-    try:
-        profile = suggest.suggest_roles(session, provider, model=model)
-    except (HTTPException, OperationalError):
-        # A lost SQLite lock race goes to the app-wide handler, which answers
-        # 503 + Retry-After: a busy database is retryable, not a provider failure.
-        raise
-    except Exception as exc:  # noqa: BLE001
-        # Never surface an opaque 500 for this flow: it shells out to an external
-        # CLI, so map SuggestError, ProviderError, and any unexpected failure to
-        # a 502 that carries the real reason instead of "Internal Server Error".
-        raise HTTPException(502, f"suggestion failed: {exc}") from exc
-    return profile_out(profile)
+    fn = functools.partial(runs.run_suggest_roles, provider=provider, model=model)
+    # ``ref`` is the profile id, as for ``match``, so a page only tracks its own
+    # profile's run.
+    task_id = tasks.start_task(
+        tasks.SUGGEST_ROLES, 1, fn, ref=str(profile_id), profile_id=profile_id
+    )
+    return StartTaskOut(task_id=task_id)

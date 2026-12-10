@@ -1,5 +1,5 @@
 """Worker bodies for the background AI tasks (score-pending, generate-draft,
-draft-batch).
+draft-batch, suggest-roles).
 
 Each runs on the task executor's thread with its own DB session from
 ``scoring.open_session()`` and reports progress through its ``TaskState``. The
@@ -9,7 +9,7 @@ model, and hands one of these to ``tasks.start_task``.
 
 from __future__ import annotations
 
-from job_applier.ai import drafting, scoring
+from job_applier.ai import drafting, scoring, suggest
 from job_applier.ai.tasks import TaskState
 from job_applier.models.db import JobPosting
 
@@ -98,3 +98,14 @@ def run_draft_batch(
                 state.publish()
 
 
+
+
+def run_suggest_roles(state: TaskState, *, provider: str, model: str | None) -> None:
+    """Worker body: analyze the pinned profile's resume and save the result as its
+    ``recommendations_draft``. Nothing comes back through the task but done or an
+    error: the page reloads the profile when the task settles and finds the draft
+    there."""
+    with scoring.open_session() as session:
+        suggest.suggest_roles(session, provider, model=model)
+    state.done = 1
+    state.publish()

@@ -661,33 +661,82 @@ def test_preferences_unparseable_stored_value_falls_back(client, stored):
     )
 
 
-def test_suggest_roles_reports_a_busy_database_as_503(quiet_client, monkeypatch):
-    """A lost lock race during the (long) suggest flow is retryable; it must not
-    read as a provider failure (502)."""
-    from job_applier.ai import suggest
+def test_suggest_roles_runs_as_a_background_task(client, monkeypatch):
+    """The endpoint answers at once with a task id; the CLI call happens on the
+    task worker, pinned to the requesting profile, and its draft is written there."""
+    from job_applier.ai import runs, suggest
+    from job_applier.ai import tasks as ai_tasks
     from job_applier.api.deps import require_ai_ready
 
-    monkeypatch.setattr(suggest, "suggest_roles", _raise_operational("database is locked"))
+    from job_applier.models.db import SearchProfile
+
+    c, e = client
+    with Session(e) as s:
+        profile = SearchProfile(name="Pat", is_active=True)
+        s.add(profile)
+        s.commit()
+        profile_id = profile.id
+    started: dict = {}
+
+    def _fake_start(kind, total, fn, ref=None, profile_id=None):
+        started.update(kind=kind, total=total, fn=fn, ref=ref, profile_id=profile_id)
+        return "t-suggest"
+
+    monkeypatch.setattr(ai_tasks, "start_task", _fake_start)
     app.dependency_overrides[require_ai_ready] = lambda: "claude"
     try:
-        r = quiet_client.post("/api/ai/suggest-roles", json={})
+        r = c.post("/api/ai/suggest-roles", json={})
     finally:
         app.dependency_overrides.pop(require_ai_ready, None)
-    assert r.status_code == 503
-    assert r.headers["Retry-After"] == "2"
+    assert r.status_code == 200
+    assert r.json() == {"task_id": "t-suggest"}
+    assert started["kind"] == ai_tasks.SUGGEST_ROLES
+    assert started["profile_id"] == profile_id
+    assert started["ref"] == str(profile_id)
+
+    calls: list = []
+    monkeypatch.setattr(runs.scoring, "open_session", lambda: Session(e))
+    monkeypatch.setattr(
+        suggest, "suggest_roles", lambda _s, provider, model=None: calls.append(provider)
+    )
+    state = ai_tasks.TaskState(id="t-suggest", kind=ai_tasks.SUGGEST_ROLES, total=1)
+    started["fn"](state)
+    assert calls == ["claude"]
+    assert state.done == 1
 
 
-def test_suggest_roles_still_maps_provider_failures_to_502(quiet_client, monkeypatch):
-    from job_applier.ai import suggest
+def test_suggest_roles_reattaches_to_a_running_task(client, monkeypatch):
+    from job_applier.ai import tasks as ai_tasks
     from job_applier.api.deps import require_ai_ready
+
+    c, _e = client
+    running = ai_tasks.TaskState(id="t-running", kind=ai_tasks.SUGGEST_ROLES, total=1)
+    monkeypatch.setattr(ai_tasks, "active_task", lambda kind, profile_id=None: running)
+    monkeypatch.setattr(
+        ai_tasks, "start_task", lambda *a, **k: pytest.fail("started a second run")
+    )
+    app.dependency_overrides[require_ai_ready] = lambda: "claude"
+    try:
+        r = c.post("/api/ai/suggest-roles", json={})
+    finally:
+        app.dependency_overrides.pop(require_ai_ready, None)
+    assert r.json() == {"task_id": "t-running"}
+
+
+def test_suggest_roles_failure_settles_the_task_as_an_error(monkeypatch):
+    """A provider failure reaches the UI as the task's error text, not a stuck
+    spinner."""
+    from job_applier.ai import runs, suggest
+    from job_applier.ai import tasks as ai_tasks
 
     def _boom(*a, **k):
         raise RuntimeError("CLI exited 1")
 
+    monkeypatch.setattr(runs.scoring, "open_session", lambda: Session(_engine()))
     monkeypatch.setattr(suggest, "suggest_roles", _boom)
-    app.dependency_overrides[require_ai_ready] = lambda: "claude"
-    try:
-        r = quiet_client.post("/api/ai/suggest-roles", json={})
-    finally:
-        app.dependency_overrides.pop(require_ai_ready, None)
-    assert r.status_code == 502
+    state = ai_tasks.TaskState(id="t-err", kind=ai_tasks.SUGGEST_ROLES, total=1)
+    ai_tasks._run(
+        state, lambda st: runs.run_suggest_roles(st, provider="claude", model=None)
+    )
+    assert state.status == "error"
+    assert state.errors == ["CLI exited 1"]
