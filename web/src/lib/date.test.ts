@@ -6,6 +6,7 @@ import {
 	defaultFollowupDate,
 	relTime,
 	formatOverdue,
+	parseApiDate,
 	DAY_MS
 } from './date';
 
@@ -75,5 +76,26 @@ describe('formatOverdue', () => {
 	});
 	it('renders a day count otherwise', () => {
 		expect(formatOverdue(5)).toBe('5d overdue');
+	});
+});
+
+describe('parseApiDate', () => {
+	it('reads an offset-less API timestamp as UTC, not local time', () => {
+		expect(parseApiDate('2026-12-10T00:00:00').toISOString()).toBe('2026-12-10T00:00:00.000Z');
+		expect(parseApiDate('2026-12-10T08:30:00.123456').getTime()).toBe(
+			Date.UTC(2026, 11, 10, 8, 30, 0, 123)
+		);
+	});
+	it('keeps an explicit offset', () => {
+		expect(parseApiDate('2026-12-10T00:00:00Z').toISOString()).toBe('2026-12-10T00:00:00.000Z');
+		expect(parseApiDate('2026-12-10T02:00:00+02:00').toISOString()).toBe(
+			'2026-12-10T00:00:00.000Z'
+		);
+	});
+	it('round-trips a stored follow-up date to the same yyyy-mm-dd', () => {
+		// The StatusTrackingCard prefill: whatever the local zone, re-saving must not
+		// move the date.
+		expect(parseApiDate('2026-12-10T00:00:00').toISOString().slice(0, 10)).toBe('2026-12-10');
+		expect(parseApiDate('2026-12-10').toISOString().slice(0, 10)).toBe('2026-12-10');
 	});
 });

@@ -18,7 +18,7 @@ function loadStatus(e: unknown): number {
 
 export const load: PageServerLoad = async ({ params, fetch }) => {
 	const id = Number(params.id);
-	if (!Number.isFinite(id)) throw error(400, 'invalid id');
+	if (!Number.isInteger(id) || id <= 0) throw error(400, 'invalid id');
 	try {
 		const [job, draft, scoreHistory] = await Promise.all([
 			api.getJob(fetch, serverApiBase(), id),

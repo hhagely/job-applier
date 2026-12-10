@@ -92,7 +92,7 @@
 		border-radius: 13px;
 		overflow: hidden;
 		box-shadow:
-			0 18px 44px -14px rgba(0, 0, 0, 0.55),
+			var(--shadow),
 			0 0 0 1px var(--border);
 	}
 	.up-pop.show {

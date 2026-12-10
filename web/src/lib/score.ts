@@ -5,10 +5,15 @@
 
 export type ScoreBand = 'strong' | 'good' | 'weak' | 'none';
 
+/** Lowest score in the strong band. */
+export const STRONG_MIN = 80;
+/** Lowest score in the good band. */
+export const GOOD_MIN = 65;
+
 export function scoreBand(score: number | null | undefined): ScoreBand {
 	if (score == null) return 'none';
-	if (score >= 80) return 'strong';
-	if (score >= 65) return 'good';
+	if (score >= STRONG_MIN) return 'strong';
+	if (score >= GOOD_MIN) return 'good';
 	return 'weak';
 }
 
@@ -16,7 +21,8 @@ export function scoreBand(score: number | null | undefined): ScoreBand {
  * Max points per rubric bucket.
  *
  * SYNC: these are the bucket weights in `src/job_applier/ai/prompts/score.md` +
- * `score_batch.md` (they sum to 100). A bucket is scored out of *its own* weight,
+ * `score_batch.md` (they sum to 100; tests/test_frontend_parity.py checks it).
+ * A bucket is scored out of *its own* weight,
  * never out of 100 — so a bar or band computed from raw points reads a perfect
  * 10/10 `hard_requirements` as 10%, i.e. "weak". Always divide by the weight first.
  */

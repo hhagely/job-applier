@@ -4,7 +4,8 @@
 
 const { BrowserWindow, session } = require('electron');
 const http = require('node:http');
-const { freePort, listenLoopback, loopbackUrl } = require('./util');
+const crypto = require('node:crypto');
+const { freePort, isPrintableUrl, isPrintRequest, listenLoopback, loopbackUrl } = require('./util');
 
 let pdfServer = null;
 
@@ -62,11 +63,16 @@ async function printUrlToPdf(url) {
 	}
 }
 
+// The service lives under a random per-launch path, and the base URL handed to
+// the backend (JOB_APPLIER_PDF_SERVICE) includes it, so only the backend we spawn
+// knows where to post. pdf.py appends "/print" to that base unchanged.
 async function startPdfService() {
 	configurePrintSession();
 	const port = await freePort();
+	const secret = crypto.randomBytes(16).toString('hex');
+	const printPath = `/${secret}/print`;
 	pdfServer = http.createServer((req, res) => {
-		if (req.method !== 'POST' || req.url !== '/print') {
+		if (!isPrintRequest(req, printPath)) {
 			res.statusCode = 404;
 			return res.end();
 		}
@@ -75,6 +81,10 @@ async function startPdfService() {
 		req.on('end', async () => {
 			try {
 				const { url } = JSON.parse(body || '{}');
+				if (!isPrintableUrl(url)) {
+					res.statusCode = 400;
+					return res.end('not a draft print URL');
+				}
 				const pdf = await printUrlToPdf(url);
 				res.setHeader('content-type', 'application/pdf');
 				res.end(pdf);
@@ -85,7 +95,7 @@ async function startPdfService() {
 		});
 	});
 	await listenLoopback(pdfServer, port);
-	return loopbackUrl(port);
+	return `${loopbackUrl(port)}/${secret}`;
 }
 
 function stopPdfService() {

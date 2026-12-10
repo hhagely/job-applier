@@ -64,6 +64,16 @@ describe('api.getCurrentResume', () => {
 		const result = await api.getCurrentResume(fetchFn, TEST_BASE);
 		expect(result).toBeNull();
 	});
+
+	it('throws an ApiError carrying the status and detail on other failures', async () => {
+		// A busy DB is a 503 the UI should show as such, not a 500 with raw JSON.
+		const fetchFn = vi.fn().mockResolvedValue(
+			jsonResponse({ detail: 'The database is busy.' }, { status: 503 })
+		);
+		const err = await api.getCurrentResume(fetchFn, TEST_BASE).catch((e) => e);
+		expect(err.status).toBe(503);
+		expect(err.detail).toBe('The database is busy.');
+	});
 });
 
 describe('api PDF url helpers', () => {

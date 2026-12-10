@@ -11,8 +11,12 @@ import { browser } from '$app/environment';
 import type { TaskSnapshot } from '$lib/api';
 
 /** Human labels for the StatusBar, keyed by the backend task `kind`. */
+// One entry per task kind in src/job_applier/ai/tasks.py (TASK_KINDS); a backend
+// test fails if a kind is added there without a label here.
 const KIND_LABELS: Record<string, { running: string; done: string }> = {
 	ingest: { running: 'Scraping', done: 'Scraped' },
+	refresh_companies: { running: 'Updating companies', done: 'Updated companies' },
+	match: { running: 'Matching', done: 'Matched' },
 	score_pending: { running: 'Scoring', done: 'Scored' },
 	draft: { running: 'Drafting', done: 'Drafted' },
 	draft_batch: { running: 'Drafting', done: 'Drafted' }

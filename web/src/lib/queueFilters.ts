@@ -3,6 +3,7 @@
 // the (testable) filtering, comparison, and (de)serialization live here.
 import { STATUS_FACETS, type Job, type StatusCounts, type StatusFacet } from '$lib/api';
 import { isUsedForUnemployment } from '$lib/jobFilters';
+import { parseApiDate } from '$lib/date';
 import { sourceInfo, type Ease } from '$lib/sources';
 
 export type SortKey = 'score-desc' | 'score-asc' | 'posted-desc' | 'ingested-desc' | 'title-asc';
@@ -72,7 +73,7 @@ export function matchedTotal(
 }
 
 function dateVal(iso: string | null | undefined): number {
-	return iso ? new Date(iso).getTime() : 0;
+	return iso ? parseApiDate(iso).getTime() : 0;
 }
 
 const COMPARATORS: Record<SortKey, (a: Job, b: Job) => number> = {

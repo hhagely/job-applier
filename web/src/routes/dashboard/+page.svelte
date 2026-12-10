@@ -5,7 +5,7 @@
 	import Icon from '$lib/Icon.svelte';
 	import ScoreBadge from '$lib/ScoreBadge.svelte';
 	import ScoreProgress from '$lib/ScoreProgress.svelte';
-	import { scoreBandVar } from '$lib/score';
+	import { scoreBandVar, STRONG_MIN } from '$lib/score';
 	import { sourceInfo } from '$lib/sources';
 	import { onCommand } from '$lib/shell/commandBus';
 	import { type Job } from '$lib/api';
@@ -120,7 +120,7 @@
 		<div class="card kpi">
 			<div class="k-label"><Icon name="star" size={15} />Strong matches</div>
 			<div class="k-val" style="color:var(--strong)">{k.strong}</div>
-			<div class="k-delta">scored <b>80+</b> against your resume</div>
+			<div class="k-delta">scored <b>{STRONG_MIN}+</b> against your resume</div>
 		</div>
 		<div class="card kpi">
 			<div class="k-label"><Icon name="check" size={15} />Applied</div>

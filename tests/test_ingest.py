@@ -180,6 +180,38 @@ class TestArchiveExistingDuplicates:
         assert all(s == ApplicationStatus.archived for s in statuses.values())
 
 
+    def test_never_archives_a_duplicate_the_user_acted_on(self, session):
+        """An applied-to duplicate keeps its status (and becomes the keeper); only
+        untriaged siblings are archived."""
+        from job_applier.models import Company
+
+        c = Company(name="Acme")
+        session.add(c)
+        session.flush()
+        ids = []
+        for i, src_id in enumerate(["t-1", "t-2", "t-3"]):
+            j = JobPosting(
+                source="test",
+                source_id=src_id,
+                url=f"https://example.com/{src_id}",
+                title="Senior Software Engineer",
+                description="x",
+                dedupe_hash=f"h-{i}",
+                company_id=c.id,
+            )
+            session.add(j)
+            session.flush()
+            ids.append(j.id)
+        session.add(Application(job_id=ids[1], status=ApplicationStatus.applied))
+        session.commit()
+
+        assert archive_existing_duplicates(session) == 2
+        statuses = {a.job_id: a.status for a in session.exec(select(Application)).all()}
+        assert statuses[ids[1]] == ApplicationStatus.applied
+        assert statuses[ids[0]] == ApplicationStatus.archived
+        assert statuses[ids[2]] == ApplicationStatus.archived
+
+
 class TestCrossSourceHash:
     def test_same_company_and_title_collide_across_sources(self):
         a = _raw(source="greenhouse", source_id="gh-1", company_name="Stripe Inc")

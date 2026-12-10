@@ -157,6 +157,7 @@ def generate_draft(
         )
         tailored_score = result.score
     except Exception as exc:  # noqa: BLE001 - a scoring hiccup must not lose the saved draft
+        session.rollback()  # a failed commit would otherwise leave the Session unusable
         log.warning("tailored re-score failed for job %s: %s", job.id, exc)
         tailored_score = None
 

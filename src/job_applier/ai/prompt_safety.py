@@ -53,3 +53,25 @@ def clean_untrusted(text: str, nonce: str) -> str:
     text = _MARKER_LINE_RE.sub("", text)
     text = _FENCE_TOKEN_RE.sub("", text)
     return text
+
+
+#: A scraped one-line field (title, company, location) longer than this is not a
+#: real value; cap it so a hostile posting can't smuggle a paragraph in through it.
+FIELD_MAX_CHARS = 200
+_PLACEHOLDER_TOKEN_RE = re.compile(r"\{\{|\}\}")
+
+
+def clean_field(text: str, nonce: str) -> str:
+    """Neutralize an untrusted *one-line* field (job title, company, location).
+
+    These sit outside the description fence, so on top of ``clean_untrusted`` they
+    are collapsed to one line (a newline would let a title start its own fake
+    prompt section), stripped of ``{{``/``}}`` template tokens, and capped at
+    ``FIELD_MAX_CHARS``.
+    """
+    if not text:
+        return text
+    # Marker lines are matched per line, so strip them before collapsing.
+    text = " ".join(clean_untrusted(text, nonce).split())
+    text = _PLACEHOLDER_TOKEN_RE.sub("", text)
+    return text[:FIELD_MAX_CHARS].strip()

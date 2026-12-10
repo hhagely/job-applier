@@ -1,3 +1,6 @@
+# No ``from __future__ import annotations`` here, unlike the rest of the package:
+# SQLModel resolves ``Relationship`` annotations at class creation, and postponed
+# (string) annotations break that resolution.
 import sqlite3
 import time
 from collections.abc import Iterator
@@ -5,7 +8,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Optional
 
-from sqlalchemy import JSON, Column, Index, String, UniqueConstraint, event
+from sqlalchemy import JSON, Column, Engine, Index, String, UniqueConstraint, event
 from sqlalchemy import Enum as SAEnum
 from sqlmodel import Field, Relationship, Session, SQLModel, create_engine
 
@@ -401,7 +404,7 @@ def set_setting(session: "Session", key: str, value: str) -> None:
     session.commit()
 
 
-def engine():
+def engine() -> Engine:
     global _engine
     if _engine is None:
         settings.db_path.parent.mkdir(parents=True, exist_ok=True)

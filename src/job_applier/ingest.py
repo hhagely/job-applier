@@ -34,6 +34,7 @@ from job_applier.dedupe import (
     normalize_title,
 )
 from job_applier import fx, matching, profiles
+from job_applier.services import apply_status_transition
 from job_applier.countries import US_MARKET, Market
 from job_applier.filters import config_for, evaluate_shared, union_markets, union_title_config
 from job_applier.maintenance import (
@@ -474,38 +475,45 @@ def _trim_unmatched_raw(job_ids: list[int]) -> int:
 
 def archive_existing_duplicates(session: Session) -> int:
     """Archive postings that share (source, company, normalized-title) with
-    another posting in the same group. Keeps the earliest *non-archived*
-    posting as the canonical (so a previously-archived city variant doesn't
-    end up swallowing every sibling). Returns the number of postings archived.
+    another posting in the same group. Returns the number of postings archived.
+
+    Only *untriaged* duplicates (no Application, or status ``new``) are archived:
+    a duplicate the user has acted on (interested, applied, rejected, ...) keeps
+    its status, so this never rewrites an application's history. The keeper is
+    the earliest posting the user has acted on, else the earliest non-archived
+    one (so a previously-archived city variant doesn't swallow every sibling).
     """
     postings = session.exec(select(JobPosting).order_by(JobPosting.id)).all()
-    archived_job_ids = {
-        a.job_id
-        for a in session.exec(
-            select(Application).where(Application.status == ApplicationStatus.archived)
-        ).all()
-    }
+    apps = {a.job_id: a for a in session.exec(select(Application)).all()}
+
+    def _untriaged(p: JobPosting) -> bool:
+        app = apps.get(p.id)  # type: ignore[arg-type]
+        return app is None or app.status == ApplicationStatus.new
+
+    def _archived(p: JobPosting) -> bool:
+        app = apps.get(p.id)  # type: ignore[arg-type]
+        return app is not None and app.status == ApplicationStatus.archived
+
     groups: dict[tuple[str, int | None, str], list[JobPosting]] = {}
     for p in postings:
         key = (p.source, p.company_id, normalize_title(p.title, p.location))
         groups.setdefault(key, []).append(p)
 
+    now = datetime.now(timezone.utc)
     archived = 0
     for ps in groups.values():
         if len(ps) < 2:
             continue
-        keeper = next((p for p in ps if p.id not in archived_job_ids), ps[0])
+        keeper = next(
+            (p for p in ps if not _untriaged(p) and not _archived(p)),
+            next((p for p in ps if not _archived(p)), ps[0]),
+        )
         for p in ps:
-            if p.id == keeper.id:
+            if p.id == keeper.id or not _untriaged(p):
                 continue
-            app = session.exec(select(Application).where(Application.job_id == p.id)).first()
-            if app is None:
-                session.add(Application(job_id=p.id, status=ApplicationStatus.archived))
-            elif app.status != ApplicationStatus.archived:
-                app.status = ApplicationStatus.archived
-                session.add(app)
-            else:
-                continue
+            app = apps.get(p.id) or Application(job_id=p.id)  # type: ignore[arg-type]
+            apply_status_transition(app, new_status=ApplicationStatus.archived, now=now)
+            session.add(app)
             archived += 1
     session.commit()
     return archived

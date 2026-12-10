@@ -25,10 +25,13 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from collections.abc import Sequence
 from typing import Literal
 
 from markdown_it import MarkdownIt
 from markdown_it.renderer import RendererHTML
+from markdown_it.token import Token
+from markdown_it.utils import EnvType, OptionsDict
 
 from job_applier.config import settings
 
@@ -85,10 +88,14 @@ class _NoAnchorRenderer(RendererHTML):
     print time, and ``pdf.py``'s route guard blocks every subresource anyway.
     """
 
-    def link_open(self, tokens, idx, options, env) -> str:
+    def link_open(
+        self, tokens: Sequence[Token], idx: int, options: OptionsDict, env: EnvType
+    ) -> str:
         return ""
 
-    def link_close(self, tokens, idx, options, env) -> str:
+    def link_close(
+        self, tokens: Sequence[Token], idx: int, options: OptionsDict, env: EnvType
+    ) -> str:
         return ""
 
 

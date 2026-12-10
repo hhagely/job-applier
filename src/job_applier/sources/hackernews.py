@@ -24,12 +24,12 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Iterable
-from datetime import datetime, timezone
+from datetime import datetime
 
 import httpx
 
 from job_applier.contracts import html_to_text as _html_to_text
-from job_applier.sources.base import RawJob, parse_iso_date
+from job_applier.sources.base import RawJob, parse_epoch, parse_iso_date
 
 log = logging.getLogger(__name__)
 
@@ -115,7 +115,7 @@ def _normalize_thread(
         plain = _html_to_text(text_html)
         url = _first_url(plain) or f"https://news.ycombinator.com/item?id={comment_id}"
         title = header_title or _derive_title(company, plain) or "(see description)"
-        posted_at = _parse_unix(child.get("created_at_i")) or thread_created
+        posted_at = parse_epoch(child.get("created_at_i")) or thread_created
 
         yield RawJob(
             source="hackernews",
@@ -218,13 +218,6 @@ def _looks_remote(html_text: str) -> bool:
     return bool(REMOTE_HINT.search(html_text)) and not ONSITE_HINT.search(html_text)
 
 
-def _parse_unix(value: int | None) -> datetime | None:
-    if value is None:
-        return None
-    try:
-        return datetime.fromtimestamp(int(value), tz=timezone.utc)
-    except (ValueError, OSError, TypeError):
-        return None
 
 
 __all__ = ["HackerNewsHiringSource", "MAX_THREADS"]

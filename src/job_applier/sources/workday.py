@@ -43,6 +43,15 @@ SEARCH_TERMS = ["software engineer", "typescript", "javascript", "node"]
 MAX_PER_SEARCH = 100
 PAGE_SIZE = 20
 
+
+#: Workday's CXS API wants JSON both ways; shared with refresh.py's verifier.
+REQUEST_HEADERS = {
+    "Content-Type": "application/json",
+    "Accept": "application/json",
+    "User-Agent": "Mozilla/5.0 (compatible; job-applier/0.1)",
+}
+
+
 @dataclass(frozen=True)
 class WorkdayBoard:
     tenant: str
@@ -82,11 +91,7 @@ class WorkdaySource:
         with httpx.Client(
             timeout=30.0,
             follow_redirects=True,
-            headers={
-                "Content-Type": "application/json",
-                "Accept": "application/json",
-                "User-Agent": "Mozilla/5.0 (compatible; job-applier/0.1)",
-            },
+            headers=REQUEST_HEADERS,
         ) as client:
             yield from fetch_boards(
                 self.boards, lambda board: _fetch_board(client, board), source=self.name

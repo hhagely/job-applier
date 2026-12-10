@@ -13,7 +13,7 @@ from pydantic import BaseModel
 
 from job_applier import profiles, services
 from job_applier.ai import prompt_safety, providers
-from job_applier.ai.templates import load_template
+from job_applier.ai.templates import fill, load_template
 from job_applier.models.db import SearchProfile, Session
 
 
@@ -55,11 +55,9 @@ def _current_profile_summary(profile: Optional[SearchProfile]) -> str:
 def build_suggest_prompt(resume_text: str, profile: Optional[SearchProfile]) -> str:
     nonce = prompt_safety.new_nonce()
     current = prompt_safety.clean_untrusted(_current_profile_summary(profile), nonce)
-    return (
-        load_template("suggest.md")
-        .replace("{{RESUME_TEXT}}", resume_text.strip())
-        .replace("{{NONCE}}", nonce)
-        .replace("{{CURRENT_PROFILE}}", current)
+    return fill(
+        load_template("suggest.md"),
+        {"RESUME_TEXT": resume_text.strip(), "NONCE": nonce, "CURRENT_PROFILE": current},
     )
 
 

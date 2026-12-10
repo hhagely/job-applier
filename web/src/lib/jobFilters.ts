@@ -1,5 +1,5 @@
 import type { Job } from '$lib/api';
-import { daysOverdue } from '$lib/date';
+import { daysOverdue, parseApiDate } from '$lib/date';
 
 // Shared domain predicates for "what counts as archived / unreviewed / active".
 // These encode a backend rule (the ApplicationStatus lifecycle) that the Queue,
@@ -53,7 +53,8 @@ export function daysSinceContact(j: Job, now = Date.now()): number {
 }
 
 /**
- * Applied, silent for GHOSTED_AFTER_DAYS+, and never advanced past `applied`.
+ * Applied, silent for `afterDays`+ (the user's cut-off; default
+ * {@link DEFAULT_GHOSTED_AFTER_DAYS}), and never advanced past `applied`.
  * `screening`/`interviewing` are excluded on purpose: a human engaged there, so a
  * stale follow-up date means the row is out of date, not that you were ghosted.
  */
@@ -69,5 +70,5 @@ export function isGhosted(
 export function isFollowupDue(j: Job, now = Date.now()): boolean {
 	const due = j.application?.next_followup_at;
 	if (!due || j.application?.outcome) return false;
-	return new Date(due).getTime() <= now;
+	return parseApiDate(due).getTime() <= now;
 }

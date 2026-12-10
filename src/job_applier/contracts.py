@@ -19,7 +19,8 @@ import html
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Optional
+from email.utils import parsedate_to_datetime
+from typing import Any, Optional
 
 from job_applier.countries import posting_countries
 from job_applier.salary import Salary, posting_salary
@@ -56,6 +57,19 @@ AI_MODEL_KEY_LEGACY = "ai_model"
 #: rendered that input for Ollama, so that is who typed it.
 LEGACY_AI_MODEL_PROVIDER = "ollama"
 
+
+# ---- AppSetting keys the app writes itself ----------------------------------
+
+#: When the company-board discovery pass last ran. Stored as a setting rather than
+#: derived from SourceSlug.updated_at because a run that finds nothing new still
+#: counts as "we checked", and that distinction is the whole point of showing it.
+COMPANY_CHECKED_KEY = "companies_last_checked_at"
+
+#: Prefix recording that a ``SEED_BATCHES`` entry was applied (``seed_batch:<name>``).
+SEED_BATCH_KEY_PREFIX = "seed_batch:"
+
+#: Marker recording that the one-time stated-workplace remote fix-up has run.
+STATED_WORKPLACE_FIXUP_KEY = "fixup:stated_workplace_remote"
 
 # ---- AppSetting keys for user preferences ----------------------------------
 
@@ -166,29 +180,58 @@ def html_to_text(s: Optional[str]) -> str:
     return _HTML_BLANK_RUN.sub("\n\n", s).strip()
 
 
+def _as_utc(dt: datetime) -> datetime:
+    """``dt`` as an aware UTC datetime: a naive value is taken to be UTC, an
+    offset-bearing one is converted. The DB stores datetimes naive, dropping any
+    offset without converting, so everything must be UTC before it gets there or
+    a ``-05:00`` posting date would be stored five hours early."""
+    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+
+
 def parse_iso_date(value: Optional[str]) -> Optional[datetime]:
-    """Parse an ISO-8601 timestamp, tolerating a trailing ``Z``. Returns ``None``
-    for empty, non-string, or unparseable input. Shared by the source adapters."""
+    """Parse an ISO-8601 timestamp (a trailing ``Z``, an offset, or none) into an
+    aware UTC datetime. Returns ``None`` for empty, non-string, or unparseable
+    input. Shared by the source adapters."""
     if not value or not isinstance(value, str):
         return None
     try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return _as_utc(datetime.fromisoformat(value.replace("Z", "+00:00")))
     except ValueError:
+        return None
+
+
+def parse_rfc822_date(value: Optional[str]) -> Optional[datetime]:
+    """Parse an RSS ``pubDate`` (RFC 822) into aware UTC, or ``None``."""
+    if not value or not isinstance(value, str):
+        return None
+    try:
+        return _as_utc(parsedate_to_datetime(value))
+    except (TypeError, ValueError):
+        return None
+
+
+def parse_epoch(value: Any, *, millis: bool = False) -> Optional[datetime]:
+    """Parse a Unix timestamp (seconds, or milliseconds with ``millis``) into
+    aware UTC. ``None``/``0``/unparseable values give ``None``."""
+    if not value or isinstance(value, bool):
+        return None
+    try:
+        seconds = float(value) / (1000 if millis else 1)
+        return datetime.fromtimestamp(seconds, tz=timezone.utc)
+    except (ValueError, OSError, OverflowError, TypeError):
         return None
 
 
 def parse_date_multi(value: Optional[str]) -> Optional[datetime]:
-    """ISO-8601 first, then a couple of date-only / naive formats stamped UTC.
+    """``parse_iso_date``, then a couple of non-ISO date-only / naive formats,
+    all returned as aware UTC.
 
     For sources (Workday, Oracle) whose feeds sometimes emit non-ISO date
     strings. Returns ``None`` when nothing parses.
     """
-    if not value or not isinstance(value, str):
-        return None
-    try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
-        pass
+    parsed = parse_iso_date(value)
+    if parsed is not None or not isinstance(value, str):
+        return parsed
     for fmt in ("%Y-%m-%d", "%Y-%m-%dT%H:%M:%S"):
         try:
             return datetime.strptime(value, fmt).replace(tzinfo=timezone.utc)

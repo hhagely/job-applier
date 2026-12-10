@@ -192,6 +192,12 @@ def test_app_dev_exits_cleanly_on_ctrl_c(monkeypatch, tmp_path):
 
     api = _FakeProc()
     web = _FakeProc()
-    _stub_app_dev(monkeypatch, tmp_path, procs=[api, web], sleep=_interrupt)
+    hooks = _stub_app_dev(monkeypatch, tmp_path, procs=[api, web], sleep=_interrupt)
 
     cli.app_dev()  # Ctrl-C during the nap is a normal quit, not a traceback.
+
+    # The interrupt left both servers running; the exit hook must reap both.
+    assert hooks, "no teardown hook registered"
+    for hook in hooks:
+        hook()
+    assert api.terminated and web.terminated

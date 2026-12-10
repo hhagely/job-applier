@@ -8,6 +8,15 @@ export function formId(form: FormData, name = 'id'): number | null {
 	return Number.isInteger(id) && id > 0 ? id : null;
 }
 
+/** Every row id in a repeated form field (`ids` by default), keeping only the
+ * ones {@link formId} would accept: positive integers. Order is preserved. */
+export function formIds(form: FormData, name = 'ids'): number[] {
+	return form
+		.getAll(name)
+		.map((v) => Number(v))
+		.filter((n) => Number.isInteger(n) && n > 0);
+}
+
 /** The HTTP status a form action's `fail()` should carry for a failed API call:
  * the API's own status (404 missing, 409 refused, 422 invalid, 503 busy), or 502
  * when the call never got an answer (network error, unexpected throw). */

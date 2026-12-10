@@ -4,7 +4,14 @@
 const assert = require('node:assert/strict');
 const net = require('node:net');
 const { test } = require('node:test');
-const { freePort, listenLoopback, LOOPBACK_HOST, loopbackUrl } = require('./util');
+const {
+	freePort,
+	isPrintableUrl,
+	isPrintRequest,
+	listenLoopback,
+	LOOPBACK_HOST,
+	loopbackUrl
+} = require('./util');
 
 function close(server) {
 	return new Promise((resolve) => server.close(resolve));
@@ -38,4 +45,38 @@ test('listenLoopback rejects when the port is taken', async () => {
 	} finally {
 		await close(holder);
 	}
+});
+
+test('isPrintableUrl accepts only the backend draft print pages on loopback', () => {
+	const ok = `${loopbackUrl(5000)}/api/jobs/12/draft/resume/print.html?profile_id=1`;
+	assert.equal(isPrintableUrl(ok), true);
+	assert.equal(isPrintableUrl(`${loopbackUrl(5000)}/api/jobs/12/draft/cover_letter/print.html`), true);
+	for (const bad of [
+		'https://attacker.example/api/jobs/1/draft/resume/print.html',
+		'http://localhost:5000/api/jobs/1/draft/resume/print.html',
+		'file:///etc/passwd',
+		`${loopbackUrl(5000)}/api/resume/current/pdf`,
+		`${loopbackUrl(5000)}/api/jobs/1/draft/resume/print.html/../../x`,
+		'not a url',
+		undefined
+	]) {
+		assert.equal(isPrintableUrl(bad), false, String(bad));
+	}
+});
+
+test('isPrintRequest needs POST, the secret path, and a JSON body', () => {
+	const req = (over = {}) => ({
+		method: 'POST',
+		url: '/s3cret/print',
+		headers: { 'content-type': 'application/json; charset=utf-8' },
+		...over
+	});
+	assert.equal(isPrintRequest(req(), '/s3cret/print'), true);
+	assert.equal(isPrintRequest(req({ url: '/print' }), '/s3cret/print'), false);
+	assert.equal(isPrintRequest(req({ method: 'GET' }), '/s3cret/print'), false);
+	assert.equal(
+		isPrintRequest(req({ headers: { 'content-type': 'text/plain' } }), '/s3cret/print'),
+		false
+	);
+	assert.equal(isPrintRequest(req({ headers: {} }), '/s3cret/print'), false);
 });

@@ -494,6 +494,13 @@ function parseDetail(body: string): string | undefined {
 	}
 }
 
+/** Throw the `ApiError` for a failed response, carrying its status and the
+ *  server's reason, so callers map a 503 to a 503 rather than a generic 500. */
+async function throwApiError(path: string, res: Response): Promise<never> {
+	const body = await res.text();
+	throw new ApiError(`API ${path} -> ${res.status}: ${body}`, res.status, parseDetail(body));
+}
+
 async function call<T>(
 	fetchFn: FetchFn,
 	base: string,
@@ -504,10 +511,7 @@ async function call<T>(
 		...init,
 		headers: { 'content-type': 'application/json', ...(init?.headers ?? {}) }
 	});
-	if (!res.ok) {
-		const body = await res.text();
-		throw new ApiError(`API ${path} -> ${res.status}: ${body}`, res.status, parseDetail(body));
-	}
+	if (!res.ok) await throwApiError(path, res);
 	return res.json() as Promise<T>;
 }
 
@@ -515,12 +519,11 @@ async function call<T>(
  * failure throws an `ApiError` carrying the server's reason. */
 async function callDelete(fetchFn: FetchFn, base: string, path: string): Promise<void> {
 	const res = await fetchWithRetry(fetchFn, `${base}${path}`, { method: 'DELETE' });
-	if (!res.ok && res.status !== 404) {
-		const body = await res.text();
-		throw new ApiError(`API ${path} -> ${res.status}: ${body}`, res.status, parseDetail(body));
-	}
+	if (!res.ok && res.status !== 404) await throwApiError(path, res);
 }
 
+/** A GET where 404 means "none" (returns null); any other failure throws an
+ *  `ApiError` like `call`. */
 async function callOptional<T>(
 	fetchFn: FetchFn,
 	base: string,
@@ -529,7 +532,7 @@ async function callOptional<T>(
 ): Promise<T | null> {
 	const res = await fetchWithRetry(fetchFn, `${base}${path}`, init);
 	if (res.status === 404) return null;
-	if (!res.ok) throw new Error(`API ${path} -> ${res.status}: ${await res.text()}`);
+	if (!res.ok) await throwApiError(path, res);
 	return res.json() as Promise<T>;
 }
 

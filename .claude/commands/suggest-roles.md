@@ -43,7 +43,7 @@ current" to apply.
      -d @payload.json
    ```
 
-7. **Report**: print the role titles + a one-line summary of required/excluded
+6. **Report**: print the role titles + a one-line summary of required/excluded
    tech, and remind the user to review at <http://localhost:5174/search>.
 
 ## Notes

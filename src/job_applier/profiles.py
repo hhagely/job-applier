@@ -345,7 +345,7 @@ def delete_profile(session: Session, profile_id: int) -> None:
         raise ProfileError("can't delete the active profile — switch to another first")
     # A re-match checks for its profile before every write, so it can't
     # resurrect rows; anything else pinned here (a draft, a scoring run) would.
-    if tasks.busy_for_profile(p.id, ignore=("match",)) is not None:
+    if tasks.busy_for_profile(p.id, ignore=(tasks.MATCH,)) is not None:
         raise ProfileError(
             "this profile has a task still running; wait for it to finish, then delete"
         )

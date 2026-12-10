@@ -191,7 +191,7 @@ def start_ai_draft(
         job_id=job.id,
     )
     task_id = ai_tasks.start_task(
-        "draft",
+        ai_tasks.DRAFT,
         ai_endpoints.DRAFT_TASK_STEPS,
         fn,
         ref=str(job.id),

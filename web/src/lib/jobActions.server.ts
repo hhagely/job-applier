@@ -5,13 +5,17 @@
 // duplicated verbatim, so it lives here and each route spreads in one variant.
 import { api, APPLICATION_STATUSES, errorReason, type ApplicationStatus } from '$lib/api';
 import { serverApiBase } from '$lib/apiBase.server';
+import { failStatus, formId } from '$lib/forms.server';
 import { fail, type RequestEvent } from '@sveltejs/kit';
 
 /** Where a route locates the target job id. */
 export type JobIdSource = 'param' | 'field';
 
-function resolveId(source: JobIdSource, event: RequestEvent, form: FormData): number {
-	return source === 'param' ? Number(event.params.id) : Number(form.get('job_id'));
+/** The target job id, or null unless it's a positive integer. */
+function resolveId(source: JobIdSource, event: RequestEvent, form: FormData): number | null {
+	if (source === 'field') return formId(form, 'job_id');
+	const id = Number(event.params.id);
+	return Number.isInteger(id) && id > 0 ? id : null;
 }
 
 /** Parse the optional `next_followup_at` field into an ISO string.
@@ -32,7 +36,7 @@ export function jobActions(source: JobIdSource) {
 		setStatus: async (event: RequestEvent) => {
 			const form = await event.request.formData();
 			const id = resolveId(source, event, form);
-			if (!Number.isFinite(id)) return fail(400, { error: 'invalid id' });
+			if (id === null) return fail(400, { error: 'invalid id' });
 			const status = String(form.get('status') ?? '') as ApplicationStatus;
 			if (!APPLICATION_STATUSES.includes(status)) return fail(400, { error: 'invalid status' });
 			const notes = (form.get('notes') as string | null) || undefined;
@@ -42,45 +46,45 @@ export function jobActions(source: JobIdSource) {
 				await api.setStatus(event.fetch, serverApiBase(), id, status, { notes, next_followup_at });
 				return { ok: true };
 			} catch (e) {
-				return fail(400, { error: errorReason(e) });
+				return fail(failStatus(e), { error: errorReason(e) });
 			}
 		},
 
 		setNotes: async (event: RequestEvent) => {
 			const form = await event.request.formData();
 			const id = resolveId(source, event, form);
-			if (!Number.isFinite(id)) return fail(400, { error: 'invalid id' });
+			if (id === null) return fail(400, { error: 'invalid id' });
 			const notes = String(form.get('notes') ?? '');
 			try {
 				await api.setNotes(event.fetch, serverApiBase(), id, notes);
 				return { ok: true };
 			} catch (e) {
-				return fail(400, { error: errorReason(e) });
+				return fail(failStatus(e), { error: errorReason(e) });
 			}
 		},
 
 		setUnemployment: async (event: RequestEvent) => {
 			const form = await event.request.formData();
 			const id = resolveId(source, event, form);
-			if (!Number.isFinite(id)) return fail(400, { error: 'invalid id' });
+			if (id === null) return fail(400, { error: 'invalid id' });
 			const used = form.get('used') === 'true';
 			try {
 				await api.setUnemployment(event.fetch, serverApiBase(), id, used);
 				return { ok: true };
 			} catch (e) {
-				return fail(400, { error: errorReason(e) });
+				return fail(failStatus(e), { error: errorReason(e) });
 			}
 		},
 
 		renderDraft: async (event: RequestEvent) => {
 			const form = await event.request.formData();
 			const id = resolveId(source, event, form);
-			if (!Number.isFinite(id)) return fail(400, { error: 'invalid id' });
+			if (id === null) return fail(400, { error: 'invalid id' });
 			try {
 				await api.renderDraft(event.fetch, serverApiBase(), id);
 				return { ok: true };
 			} catch (e) {
-				return fail(400, { error: errorReason(e) });
+				return fail(failStatus(e), { error: errorReason(e) });
 			}
 		},
 
@@ -89,13 +93,13 @@ export function jobActions(source: JobIdSource) {
 		generateDraft: async (event: RequestEvent) => {
 			const form = await event.request.formData();
 			const id = resolveId(source, event, form);
-			if (!Number.isFinite(id)) return fail(400, { error: 'invalid id' });
+			if (id === null) return fail(400, { error: 'invalid id' });
 			try {
 				const { task_id } = await api.startDraft(event.fetch, serverApiBase(), id);
 				return { ok: true, task_id, kind: 'draft' as const };
 			} catch (e) {
-				// 409 when no provider selected / no active resume.
-				return fail(409, { error: errorReason(e) });
+				// The API answers 409 when no provider is selected / no active resume.
+				return fail(failStatus(e), { error: errorReason(e) });
 			}
 		}
 	};

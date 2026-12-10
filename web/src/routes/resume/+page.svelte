@@ -187,7 +187,7 @@
 					<div class="meta-table">
 						<div class="d-meta-row"><span class="dm-k">Filename</span><span class="dm-v mono">{resume.original_filename}</span></div>
 						<div class="d-meta-row"><span class="dm-k">Pages</span><span class="dm-v mono">{resume.page_count ?? '—'}</span></div>
-						<div class="d-meta-row"><span class="dm-k">Uploaded</span><span class="dm-v mono">{new Date(resume.uploaded_at).toLocaleString()}</span></div>
+						<div class="d-meta-row"><span class="dm-k">Uploaded</span><span class="dm-v mono">{fmtDateTime(resume.uploaded_at)}</span></div>
 						<div class="d-meta-row">
 							<span class="dm-k">Original PDF</span>
 							<a class="d-link" href={api.resumePdfUrl(apiBase)} target="_blank" rel="noopener">Download ↓</a>

@@ -23,6 +23,7 @@ vi.mock('$lib/api', async (importOriginal) => ({
 	api
 }));
 
+import { ApiError } from '$lib/api';
 import { jobActions, parseFollowup } from './jobActions.server';
 
 function event(form: Record<string, string> = {}, params: Record<string, string> = {}): RequestEvent {
@@ -122,6 +123,22 @@ describe('jobActions error messages', () => {
 		expect(r.data.error).toBe('The database is busy.');
 	});
 
+	it("keeps the API's status (a busy DB is a 503, not a 400)", async () => {
+		api.setNotes.mockRejectedValueOnce(new ApiError('x', 503, 'The database is busy.'));
+		const r = (await jobActions('field').setNotes(event({ job_id: '7', notes: 'n' }))) as {
+			status: number;
+		};
+		expect(r.status).toBe(503);
+	});
+
+	it('rejects a zero, negative or fractional id', async () => {
+		for (const job_id of ['0', '-3', '1.5']) {
+			const r = (await jobActions('field').setNotes(event({ job_id }))) as { status: number };
+			expect(r.status).toBe(400);
+		}
+		expect(api.setNotes).not.toHaveBeenCalled();
+	});
+
 	it('falls back to the raw message when there is no detail', async () => {
 		api.setStatus.mockRejectedValueOnce(new Error('connect ECONNREFUSED'));
 		const r = (await jobActions('field').setStatus(
@@ -133,7 +150,7 @@ describe('jobActions error messages', () => {
 
 describe('jobActions("field").generateDraft', () => {
 	it('maps a provider/resume failure to fail(409)', async () => {
-		api.startDraft.mockRejectedValueOnce(new Error('no active resume'));
+		api.startDraft.mockRejectedValueOnce(new ApiError('x', 409, 'no active resume'));
 		const r = (await jobActions('field').generateDraft(event({ job_id: '3' }))) as {
 			status: number;
 			data: { error: string };

@@ -14,9 +14,8 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, create_engine, select
 
-from job_applier import contracts, resume_io, services
+from job_applier import contracts, profiles, resume_io, services
 from job_applier.api.app import app
-from job_applier.api.scrape import COMPANY_CHECKED_KEY
 from job_applier.config import settings
 from job_applier.models.db import (
     JobProfileLink,
@@ -147,6 +146,47 @@ def test_upload_resume_rejects_image_only_pdf(client, monkeypatch):
     r = _upload(c)
     assert r.status_code == 422
     assert "image-only" in r.json()["detail"]
+
+
+def test_upload_resume_disk_error_is_a_clear_failure(client, monkeypatch):
+    c, _ = client
+    monkeypatch.setattr(resume_io, "extract_text", lambda b: ("Resume text.", 1))
+
+    def _full(b, fn):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(resume_io, "save_pdf", _full)
+    r = _upload(c)
+    assert r.status_code == 507
+    assert "No space left" in r.json()["detail"]
+
+
+def test_upload_resume_failed_commit_removes_the_saved_pdf(client, monkeypatch, tmp_path):
+    c, _ = client
+    saved = tmp_path / "r.pdf"
+    monkeypatch.setattr(resume_io, "extract_text", lambda b: ("Resume text.", 1))
+
+    def _save(b, fn):
+        saved.write_bytes(b)
+        return saved
+
+    def _boom(*a, **k):
+        raise RuntimeError("commit failed")
+
+    monkeypatch.setattr(resume_io, "save_pdf", _save)
+    monkeypatch.setattr(profiles, "adopt_uploaded_resume", _boom)
+    with pytest.raises(RuntimeError):
+        _upload(c)
+    assert not saved.exists()
+
+
+def test_download_current_resume_404s_when_the_file_is_gone(client, monkeypatch):
+    c, _ = client
+    monkeypatch.setattr(resume_io, "extract_text", lambda b: ("Resume text.", 1))
+    monkeypatch.setattr(resume_io, "save_pdf", lambda b, fn: "/nonexistent/r.pdf")
+    assert _upload(c).status_code == 201
+    r = c.get("/api/resume/current/pdf")
+    assert r.status_code == 404
 
 
 # ---- companies ------------------------------------------------------------
@@ -550,7 +590,7 @@ def test_non_lock_database_error_is_not_masked_as_503(quiet_client, monkeypatch)
 def test_company_coverage_tolerates_unparseable_checked_at(client, stored, expected):
     c, e = client
     with Session(e) as s:
-        set_setting(s, COMPANY_CHECKED_KEY, stored)
+        set_setting(s, contracts.COMPANY_CHECKED_KEY, stored)
 
     r = c.get("/api/company-coverage")
     assert r.status_code == 200, r.text
@@ -580,3 +620,74 @@ def test_job_detail_carries_the_stored_salary_or_none(client):
         "min": 25.0, "max": 31.5, "currency": "USD", "period": "hour"
     }
     assert c.get(f"/api/jobs/{unlisted_id}").json()["salary"] is None
+
+
+# ---- preferences ----------------------------------------------------------
+
+
+def test_preferences_default_and_round_trip(client):
+    c, _ = client
+    assert c.get("/api/preferences").json() == {
+        "ghosted_after_days": contracts.DEFAULT_GHOSTED_AFTER_DAYS
+    }
+    r = c.patch("/api/preferences", json={"ghosted_after_days": 30})
+    assert r.status_code == 200 and r.json()["ghosted_after_days"] == 30
+    # An omitted field keeps its stored value.
+    assert c.patch("/api/preferences", json={}).json()["ghosted_after_days"] == 30
+    assert c.get("/api/preferences").json()["ghosted_after_days"] == 30
+
+
+@pytest.mark.parametrize(
+    "value",
+    [contracts.MIN_GHOSTED_AFTER_DAYS - 1, contracts.MAX_GHOSTED_AFTER_DAYS + 1, "soon"],
+)
+def test_preferences_reject_out_of_bounds(client, value):
+    c, _ = client
+    assert c.patch("/api/preferences", json={"ghosted_after_days": value}).status_code == 422
+    assert c.get("/api/preferences").json()["ghosted_after_days"] == (
+        contracts.DEFAULT_GHOSTED_AFTER_DAYS
+    )
+
+
+@pytest.mark.parametrize("stored", ["", "soon", "4.5"])
+def test_preferences_unparseable_stored_value_falls_back(client, stored):
+    """A hand-edited AppSetting row must not take down /followups."""
+    c, e = client
+    with Session(e) as s:
+        set_setting(s, contracts.GHOSTED_AFTER_DAYS_KEY, stored)
+        s.commit()
+    assert c.get("/api/preferences").json()["ghosted_after_days"] == (
+        contracts.DEFAULT_GHOSTED_AFTER_DAYS
+    )
+
+
+def test_suggest_roles_reports_a_busy_database_as_503(quiet_client, monkeypatch):
+    """A lost lock race during the (long) suggest flow is retryable; it must not
+    read as a provider failure (502)."""
+    from job_applier.ai import suggest
+    from job_applier.api.deps import require_ai_ready
+
+    monkeypatch.setattr(suggest, "suggest_roles", _raise_operational("database is locked"))
+    app.dependency_overrides[require_ai_ready] = lambda: "claude"
+    try:
+        r = quiet_client.post("/api/ai/suggest-roles", json={})
+    finally:
+        app.dependency_overrides.pop(require_ai_ready, None)
+    assert r.status_code == 503
+    assert r.headers["Retry-After"] == "2"
+
+
+def test_suggest_roles_still_maps_provider_failures_to_502(quiet_client, monkeypatch):
+    from job_applier.ai import suggest
+    from job_applier.api.deps import require_ai_ready
+
+    def _boom(*a, **k):
+        raise RuntimeError("CLI exited 1")
+
+    monkeypatch.setattr(suggest, "suggest_roles", _boom)
+    app.dependency_overrides[require_ai_ready] = lambda: "claude"
+    try:
+        r = quiet_client.post("/api/ai/suggest-roles", json={})
+    finally:
+        app.dependency_overrides.pop(require_ai_ready, None)
+    assert r.status_code == 502

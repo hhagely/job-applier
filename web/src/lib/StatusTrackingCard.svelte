@@ -14,7 +14,7 @@
 		type ApplicationStatus,
 		type OtherProfileStatus
 	} from '$lib/api';
-	import { fmtDate, defaultFollowupDate } from '$lib/date';
+	import { fmtDate, defaultFollowupDate, parseApiDate } from '$lib/date';
 	import { toast } from '$lib/toast.svelte';
 	import type { ActionResult } from '@sveltejs/kit';
 
@@ -47,7 +47,7 @@
 		pendingStatus = application?.status ?? 'new';
 		const existing = application?.next_followup_at;
 		followupInput = existing
-			? new Date(existing).toISOString().slice(0, 10)
+			? parseApiDate(existing).toISOString().slice(0, 10)
 			: defaultFollowupDate();
 	});
 

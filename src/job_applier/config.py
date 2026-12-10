@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from pathlib import Path
 
 from pydantic import model_validator
@@ -44,7 +46,7 @@ class Settings(BaseSettings):
     ai_score_batch_timeout: float = 300
 
     @model_validator(mode="after")
-    def _derive_data_paths(self) -> "Settings":
+    def _derive_data_paths(self) -> Settings:
         # Derive per-artifact paths from data_dir unless the caller pinned them
         # explicitly, so a single JOB_APPLIER_DATA_DIR relocates everything.
         if self.db_path is None:

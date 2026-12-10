@@ -27,7 +27,7 @@ from datetime import datetime, timezone
 import httpx
 from sqlmodel import Session, select
 
-from job_applier.contracts import BOARD_GONE_ERRORS
+from job_applier.contracts import BOARD_GONE_ERRORS, SEED_BATCH_KEY_PREFIX
 from job_applier.countries import US, markets_from_rows
 from job_applier.models import SearchProfile, SourceSlug, engine
 from job_applier.models.db import AppSetting
@@ -41,6 +41,17 @@ from job_applier.sources.companies import (
     SMARTRECRUITERS_COMPANIES,
     WORKABLE_COMPANIES,
     WORKDAY_BOARDS,
+)
+from job_applier.sources import (
+    ashby,
+    greenhouse,
+    jibe,
+    lever,
+    pinpoint,
+    smartrecruiters,
+    teamtailor,
+    workable,
+    workday,
 )
 from job_applier.sources.oracle import parse_slug as parse_oracle_slug
 from job_applier.sources.pinpoint import is_sample_board
@@ -74,15 +85,17 @@ def _valid_slugs(source: str, slugs: list[str]) -> list[str]:
             kept.append(slug)
     return kept
 
-GH_VERIFY = "https://boards-api.greenhouse.io/v1/boards/{slug}/jobs"
-LV_VERIFY = "https://api.lever.co/v0/postings/{slug}?mode=json"
-ASHBY_VERIFY = "https://api.ashbyhq.com/posting-api/job-board/{slug}"
-SR_VERIFY = "https://api.smartrecruiters.com/v1/companies/{slug}/postings?limit=1"
-JIBE_VERIFY = "https://{slug}.jibeapply.com/api/jobs?page=1"
-PINPOINT_VERIFY = "https://{slug}.pinpointhq.com/postings.json"
-TEAMTAILOR_VERIFY = "https://{slug}.teamtailor.com/jobs.rss"
+# Built from each adapter's own endpoint so the scraper and the "is this board
+# real" check can't disagree about where a board lives.
+GH_VERIFY = greenhouse.API
+LV_VERIFY = f"{lever.API}?mode=json"
+ASHBY_VERIFY = ashby.API
+SR_VERIFY = f"{smartrecruiters.LIST_URL}?limit=1"
+JIBE_VERIFY = jibe.LIST_URL.replace("{tenant}", "{slug}") + "?page=1"
+PINPOINT_VERIFY = pinpoint.API
+TEAMTAILOR_VERIFY = teamtailor.FEED
 # Workable's verify is a POST with a body — handled by a dedicated helper.
-WORKABLE_VERIFY_URL = "https://apply.workable.com/api/v3/accounts/{slug}/jobs"
+WORKABLE_VERIFY_URL = workable.LIST_URL
 # Few at a time: once Workable's limit trips, requests already in flight are wasted
 # against a block that can last a day.
 WORKABLE_VERIFY_WORKERS = 4
@@ -201,8 +214,6 @@ def board_is_searched(row: SourceSlug, searched: set[str]) -> bool:
     return not row.countries or not searched.isdisjoint(row.countries)
 
 
-#: ``AppSetting`` key prefix recording that a ``SEED_BATCHES`` entry was applied.
-SEED_BATCH_KEY_PREFIX = "seed_batch:"
 
 _SEEDS: dict[str, list[str]] = {
     "greenhouse": GREENHOUSE_COMPANIES,
@@ -801,11 +812,7 @@ def _verify_workday(
             r = httpx.post(
                 board.jobs_url,
                 json={"appliedFacets": {}, "limit": 1, "offset": 0, "searchText": ""},
-                headers={
-                    "Content-Type": "application/json",
-                    "Accept": "application/json",
-                    "User-Agent": "Mozilla/5.0 (compatible; job-applier/0.1)",
-                },
+                headers=workday.REQUEST_HEADERS,
                 timeout=timeout,
                 follow_redirects=True,
             )

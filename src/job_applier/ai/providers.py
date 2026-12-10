@@ -596,6 +596,10 @@ def _first_balanced_object(text: str) -> Optional[str]:
 # ---- run + validate JSON --------------------------------------------------
 
 
+#: Appended to the prompt on ``run_json``'s retry after unparseable output.
+DEFAULT_JSON_NUDGE = "IMPORTANT: return ONLY the JSON object, no prose or fences."
+
+
 def run_json(
     name: str,
     prompt: str,
@@ -603,7 +607,7 @@ def run_json(
     *,
     model: Optional[str] = None,
     timeout: float = 120,
-    nudge: str = "IMPORTANT: return ONLY the JSON object, no prose or fences.",
+    nudge: str = DEFAULT_JSON_NUDGE,
     attempts: int = 2,
 ) -> _ModelT:
     """Run provider ``name`` and validate its output into ``schema``.
@@ -634,7 +638,9 @@ def run_json_or(
     *,
     error_cls: type[Exception],
     label: str,
-    **kwargs,
+    model: Optional[str] = None,
+    timeout: float = 120,
+    nudge: str = DEFAULT_JSON_NUDGE,
 ) -> _ModelT:
     """``run_json`` but map a ``ProviderJSONError`` to ``error_cls`` (the flow's own
     exception) with a labeled message. The scoring, drafting, and suggest flows each
@@ -642,6 +648,6 @@ def run_json_or(
     this centralizes that last per-flow copy.
     """
     try:
-        return run_json(name, prompt, schema, **kwargs)
+        return run_json(name, prompt, schema, model=model, timeout=timeout, nudge=nudge)
     except ProviderJSONError as exc:
         raise error_cls(f"invalid {label} JSON after retry: {exc}") from exc

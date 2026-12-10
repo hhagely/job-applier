@@ -10,11 +10,10 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable
-from datetime import datetime, timezone
 
 import httpx
 
-from job_applier.sources.base import RawJob, fetch_boards, looks_remote
+from job_applier.sources.base import RawJob, fetch_boards, looks_remote, parse_epoch
 
 log = logging.getLogger(__name__)
 
@@ -93,7 +92,7 @@ def _normalize(company_slug: str, item: dict) -> Iterable[RawJob]:
         location=location or (all_locations[0] if all_locations else None),
         remote=remote,
         employment_type=commitment or None,
-        posted_at=_parse_lever_date(item.get("createdAt")),
+        posted_at=parse_epoch(item.get("createdAt"), millis=True),
         tags=_tags(team, workplace_type),
         raw=item,
     )
@@ -102,12 +101,3 @@ def _normalize(company_slug: str, item: dict) -> Iterable[RawJob]:
 def _tags(*chunks: str) -> list[str]:
     return [c.strip() for c in chunks if c and c.strip()]
 
-
-def _parse_lever_date(value: int | None) -> datetime | None:
-    """Lever uses millisecond Unix timestamps."""
-    if not value:
-        return None
-    try:
-        return datetime.fromtimestamp(value / 1000, tz=timezone.utc)
-    except (ValueError, OSError, TypeError):
-        return None

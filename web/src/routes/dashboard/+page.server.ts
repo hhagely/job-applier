@@ -1,7 +1,7 @@
 import { api, errorReason } from '$lib/api';
 import { serverApiBase } from '$lib/apiBase.server';
 import { isUnreviewed } from '$lib/jobFilters';
-import { scoreBand } from '$lib/score';
+import { GOOD_MIN, scoreBand, STRONG_MIN } from '$lib/score';
 import { fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -36,9 +36,9 @@ export const load: PageServerLoad = async ({ fetch }) => {
 
 	// Score distribution buckets.
 	const dist = [
-		{ label: '80–100', band: 'strong', n: scored.filter((j) => scoreBand(j.score?.score) === 'strong').length },
-		{ label: '65–79', band: 'good', n: scored.filter((j) => scoreBand(j.score?.score) === 'good').length },
-		{ label: '< 65', band: 'weak', n: scored.filter((j) => scoreBand(j.score?.score) === 'weak').length }
+		{ label: `${STRONG_MIN}–100`, band: 'strong', n: scored.filter((j) => scoreBand(j.score?.score) === 'strong').length },
+		{ label: `${GOOD_MIN}–${STRONG_MIN - 1}`, band: 'good', n: scored.filter((j) => scoreBand(j.score?.score) === 'good').length },
+		{ label: `< ${GOOD_MIN}`, band: 'weak', n: scored.filter((j) => scoreBand(j.score?.score) === 'weak').length }
 	];
 
 	// By-source counts (descending).

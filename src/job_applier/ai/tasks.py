@@ -7,8 +7,9 @@ second batch while one runs queues it instead of racing.
 
 There are two lanes, because the reason to serialize only applies to one of them.
 AI tasks (scoring, drafting) share a worker on purpose: concurrent CLI spawns race
-the same provider login and burn the same subscription window. Network tasks
-(``ingest``, ``refresh_companies``) have no such constraint, and putting them in
+the same provider login and burn the same subscription window. Network-lane tasks
+(``ingest``, ``refresh_companies``, and the CPU/DB-bound ``match``) never shell out
+to a provider, so they have no such constraint, and putting them in
 the AI lane meant a multi-minute scrape blocked the user from scoring or drafting
 anything until it finished. They now get their own worker, so the two kinds of
 work overlap.
@@ -29,6 +30,7 @@ threads).
 
 from __future__ import annotations
 
+import logging
 import threading
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -36,6 +38,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Callable, Literal, Optional
 from uuid import uuid4
+
+log = logging.getLogger(__name__)
 
 TaskStatus = Literal["running", "done", "error"]
 
@@ -46,7 +50,17 @@ TaskSnapshot = dict
 # own worker so a long scrape doesn't hold up scoring/drafting; everything else
 # shares the AI lane, where serializing is the point (see the module docstring).
 # ``match`` is DB-only; it rides this lane so it queues behind a scrape's writes.
-NET_KINDS = frozenset({"ingest", "refresh_companies", "match"})
+# The task kinds, named once. The frontend's progress labels (KIND_LABELS in
+# web/src/lib/taskStream.svelte.ts) key on these strings; a test keeps them in step.
+INGEST = "ingest"
+REFRESH_COMPANIES = "refresh_companies"
+MATCH = "match"
+SCORE_PENDING = "score_pending"
+DRAFT = "draft"
+DRAFT_BATCH = "draft_batch"
+TASK_KINDS = frozenset({INGEST, REFRESH_COMPANIES, MATCH, SCORE_PENDING, DRAFT, DRAFT_BATCH})
+
+NET_KINDS = frozenset({INGEST, REFRESH_COMPANIES, MATCH})
 AI_LANE = "ai"
 NET_LANE = "net"
 
@@ -156,7 +170,7 @@ def publish(state: TaskState) -> None:
         try:
             cb(event)
         except Exception:  # noqa: BLE001 - a dead subscriber can't break the worker
-            pass
+            log.debug("task subscriber raised; dropping this event for it", exc_info=True)
 
 
 def start_task(

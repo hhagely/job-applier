@@ -16,7 +16,7 @@ from typing import Optional
 from sqlalchemy.engine import Connection
 from sqlmodel import SQLModel
 
-from job_applier.contracts import BOARD_GONE_ERRORS
+from job_applier.contracts import BOARD_GONE_ERRORS, STATED_WORKPLACE_FIXUP_KEY
 from job_applier.countries import posting_countries
 from job_applier.models.db import engine
 from job_applier.models.scoping import _active_profile_id_from, _insert_default_profile
@@ -586,15 +586,26 @@ def _fix_stated_workplace_remote() -> None:
     The adapters used to let ``isRemote`` / a "remote" location string override a
     stated ``workplaceType``, so hybrid roles were stored as remote. This
     corrects the stored flag from ``raw``; the next re-match then drops them via
-    the shared remote rule. Idempotent (a corrected row no longer matches), and a
-    pruned posting has no ``raw`` left to read, so it's untouched.
+    the shared remote rule. A pruned posting has no ``raw`` left to read, so it's
+    untouched. The adapters no longer produce such rows, so it runs once per DB:
+    the update and an AppSetting marker commit together.
     """
     with engine().connect() as conn:
+        done = conn.exec_driver_sql(
+            "SELECT 1 FROM appsetting WHERE key = ?", (STATED_WORKPLACE_FIXUP_KEY,)
+        ).first()
+        if done:
+            return
+        _begin(conn)
         conn.exec_driver_sql(
             "UPDATE jobposting SET remote = 0 "
             "WHERE remote = 1 AND source IN ('ashby', 'lever') "
             "AND lower(CASE WHEN json_valid(raw) "
             "THEN json_extract(raw, '$.workplaceType') END) IN ('hybrid', 'onsite')"
+        )
+        conn.exec_driver_sql(
+            "INSERT OR REPLACE INTO appsetting (key, value) VALUES (?, '1')",
+            (STATED_WORKPLACE_FIXUP_KEY,),
         )
         conn.commit()
 

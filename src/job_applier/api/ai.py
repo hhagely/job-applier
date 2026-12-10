@@ -14,6 +14,7 @@ import functools
 import json
 from typing import AsyncIterator
 
+from sqlalchemy.exc import OperationalError
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlmodel import Session
 from starlette.responses import StreamingResponse
@@ -292,7 +293,7 @@ def start_score_pending(
     # score-pending run is already in flight, hand the caller its id so the UI
     # re-attaches to that run instead of starting a duplicate.
     profile_id = session_profile_id(session)
-    existing = tasks.active_task("score_pending", profile_id)
+    existing = tasks.active_task(tasks.SCORE_PENDING, profile_id)
     if existing is not None:
         return StartTaskOut(task_id=existing.id)
 
@@ -324,7 +325,7 @@ def start_score_pending(
     fn = functools.partial(
         _run_score_pending, provider=provider, model=model, job_ids=ids
     )
-    task_id = tasks.start_task("score_pending", len(ids), fn, profile_id=profile_id)
+    task_id = tasks.start_task(tasks.SCORE_PENDING, len(ids), fn, profile_id=profile_id)
     return StartTaskOut(task_id=task_id)
 
 
@@ -445,6 +446,9 @@ def _run_draft_batch(
                 drafting.generate_draft(session, provider, job, model=model)
                 state.results.append(f"{job_id}  drafted  {title}")
             except Exception as exc:  # noqa: BLE001 - one bad job shouldn't kill the batch
+                # A failed commit leaves the shared Session inactive; roll back so
+                # the next job doesn't fail with PendingRollbackError.
+                session.rollback()
                 state.errors.append(f"{job_id}: {exc}")
                 state.results.append(f"{job_id}  ERROR  {title}")
             finally:
@@ -472,7 +476,7 @@ def start_draft_batch(
         _run_draft_batch, provider=provider, model=model, job_ids=ids
     )
     task_id = tasks.start_task(
-        "draft_batch", len(ids), fn, profile_id=session_profile_id(session)
+        tasks.DRAFT_BATCH, len(ids), fn, profile_id=session_profile_id(session)
     )
     return StartTaskOut(task_id=task_id)
 
@@ -485,12 +489,13 @@ def suggest_roles_endpoint(
     model = generation_model(session, provider)
     try:
         profile = suggest.suggest_roles(session, provider, model=model)
-    except HTTPException:
+    except (HTTPException, OperationalError):
+        # A lost SQLite lock race goes to the app-wide handler, which answers
+        # 503 + Retry-After: a busy database is retryable, not a provider failure.
         raise
     except Exception as exc:  # noqa: BLE001
         # Never surface an opaque 500 for this flow: it shells out to an external
-        # CLI and does DB I/O over a long window, so map SuggestError,
-        # ProviderError, and any unexpected failure (e.g. a transient DB lock) to
+        # CLI, so map SuggestError, ProviderError, and any unexpected failure to
         # a 502 that carries the real reason instead of "Internal Server Error".
         raise HTTPException(502, f"suggestion failed: {exc}") from exc
     return profile_out(profile)

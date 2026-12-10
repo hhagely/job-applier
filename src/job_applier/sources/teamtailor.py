@@ -14,13 +14,11 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable
-from datetime import datetime
-from email.utils import parsedate_to_datetime
 from xml.etree import ElementTree as ET
 
 import httpx
 
-from job_applier.sources.base import RawJob, fetch_boards
+from job_applier.sources.base import RawJob, fetch_boards, parse_rfc822_date
 
 log = logging.getLogger(__name__)
 
@@ -101,7 +99,7 @@ def _normalize(company_slug: str, company: str, item: ET.Element) -> Iterable[Ra
         description=item.findtext("description") or "",
         location=_location(locations),
         remote=remote_status == "fully",
-        posted_at=_parse_date(item.findtext("pubDate")),
+        posted_at=parse_rfc822_date(item.findtext("pubDate")),
         tags=[t for t in (department, remote_status) if t],
         # The description is kept in ``description``; the feed has no JSON form,
         # so these are the structured fields ``posting_countries`` reads.
@@ -119,11 +117,3 @@ def _location(locations: list[dict]) -> str | None:
             places.append(place)
     return "; ".join(places) or None
 
-
-def _parse_date(value: str | None) -> datetime | None:
-    if not value:
-        return None
-    try:
-        return parsedate_to_datetime(value)
-    except (TypeError, ValueError):
-        return None

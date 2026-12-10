@@ -1,11 +1,10 @@
 import { api, errorReason } from '$lib/api';
 import { serverApiBase } from '$lib/apiBase.server';
-import { formId } from '$lib/forms.server';
+import { failStatus, formId, formIds } from '$lib/forms.server';
+import { DAY_MS } from '$lib/date';
 import { DEFAULT_GHOSTED_AFTER_DAYS, isGhosted } from '$lib/jobFilters';
 import { fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
-
-const DAY_MS = 86_400_000;
 
 function shiftDays(from: Date, days: number): string {
 	return new Date(from.getTime() + days * DAY_MS).toISOString();
@@ -44,7 +43,7 @@ export const actions: Actions = {
 			await api.setFollowup(fetch, serverApiBase(), id, { next_followup_at });
 			return { ok: true };
 		} catch (e) {
-			return fail(400, { error: errorReason(e) });
+			return fail(failStatus(e), { error: errorReason(e) });
 		}
 	},
 
@@ -60,7 +59,7 @@ export const actions: Actions = {
 			});
 			return { ok: true };
 		} catch (e) {
-			return fail(400, { error: errorReason(e) });
+			return fail(failStatus(e), { error: errorReason(e) });
 		}
 	},
 
@@ -74,7 +73,7 @@ export const actions: Actions = {
 			await api.setStatus(fetch, serverApiBase(), id, 'rejected', { outcome: 'rejected' });
 			return { ok: true };
 		} catch (e) {
-			return fail(400, { error: errorReason(e) });
+			return fail(failStatus(e), { error: errorReason(e) });
 		}
 	},
 
@@ -85,10 +84,7 @@ export const actions: Actions = {
 	// sweep in a 32nd that crossed the threshold since the page rendered.
 	noResponseAll: async ({ request, fetch }) => {
 		const form = await request.formData();
-		const ids = form
-			.getAll('ids')
-			.map((v) => Number(v))
-			.filter((n) => Number.isFinite(n));
+		const ids = formIds(form);
 		if (ids.length === 0) return fail(400, { error: 'no applications to close out' });
 		try {
 			await api.bulkSetStatus(fetch, serverApiBase(), ids, 'no_response', {
@@ -96,7 +92,7 @@ export const actions: Actions = {
 			});
 			return { ok: true };
 		} catch (e) {
-			return fail(400, { error: errorReason(e) });
+			return fail(failStatus(e), { error: errorReason(e) });
 		}
 	},
 
@@ -113,7 +109,7 @@ export const actions: Actions = {
 			});
 			return { ok: true };
 		} catch (e) {
-			return fail(400, { error: errorReason(e) });
+			return fail(failStatus(e), { error: errorReason(e) });
 		}
 	},
 
@@ -127,7 +123,7 @@ export const actions: Actions = {
 			await api.setFollowup(fetch, serverApiBase(), id, { outcome });
 			return { ok: true };
 		} catch (e) {
-			return fail(400, { error: errorReason(e) });
+			return fail(failStatus(e), { error: errorReason(e) });
 		}
 	}
 };
