@@ -29,7 +29,14 @@
 	"electronmon": {
 		"patterns": [
 			"main.js",
+			"backend.js",
 			"backend-log.js",
+			"ipc.js",
+			"links.js",
+			"pdf.js",
+			"updater.js",
+			"util.js",
+			"web-server.js",
 			"preload.js"
 		]
 	},

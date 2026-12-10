@@ -56,7 +56,7 @@ Derive the signals from the `--name-only` list, with one detection line per sign
 ```bash
 git diff "$BASE"...HEAD --name-only | grep -qE '^src/job_applier/models/|^src/job_applier/maintenance\.py|^tests/test_migrations\.py' && echo schema
 git diff "$BASE"...HEAD --name-only | grep -qE '^web/' && echo web
-git diff "$BASE"...HEAD --name-only | grep -qE '^src/job_applier/(ai/|drafts\.py|pdf\.py)|^desktop/main\.js|^\.claude/commands/' && echo ai
+git diff "$BASE"...HEAD --name-only | grep -qE '^src/job_applier/(ai/|drafts\.py|pdf\.py)|^desktop/pdf\.js|^\.claude/commands/' && echo ai
 ```
 
 Collect the emitted signals into `scope.present` (e.g. `["schema", "web"]`). When a changed file plausibly belongs to a signal that its pattern missed, add the signal anyway: an extra signal costs one agent run, while a missing one skips a review dimension. Baseline agents are never conditional, so they always run. An empty or omitted `scope.present` runs every agent.

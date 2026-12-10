@@ -272,7 +272,7 @@
 	]);
 
 	function openPostings() {
-		// main.js's window-open handler hands each URL to the OS browser and denies
+		// desktop/links.js's window-open handler hands each URL to the OS browser and denies
 		// the Electron window, so window.open's return value says nothing here.
 		for (const url of selectedUrls) window.open(url, '_blank', 'noopener');
 	}

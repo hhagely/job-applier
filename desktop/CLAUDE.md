@@ -4,15 +4,17 @@ Loaded when working under [desktop/](.). Moved out of the root `CLAUDE.md` so it
 
 ## Build + dev
 
+[main.js](main.js) is the app lifecycle (single-instance lock, boot, window, quit) and requires one module per piece: [backend.js](backend.js) (spawn/stop the sidecar), [backend-log.js](backend-log.js), [web-server.js](web-server.js) (the in-process SvelteKit handler), [pdf.js](pdf.js) (the print service and its subresource-blocking session), [links.js](links.js) (external links), [updater.js](updater.js) (electron-updater and its IPC), [ipc.js](ipc.js) (window and backup IPC), and [util.js](util.js) (ports, PATH, health wait). A new module must be added to `files:` in [electron-builder.yml](electron-builder.yml), or the packaged app fails at `require`, and to `electronmon.patterns` in [package.json](package.json).
+
 The desktop app is being built on the long-lived `desktop-app` branch, one PR per phase; specs live in [plans/desktop-app/](../plans/desktop-app/).
 
-`make electron` runs the dev shell (Phase 6) — it builds the web bundle and serves it in-process, so a UI tweak means a full rebuild + restart. For active development use `make electron-dev` instead: it runs the backend (`uvicorn --reload`) + the Vite dev server + Electron under `electronmon` concurrently, so Svelte/CSS edits hot-reload in place and `main.js`/`preload.js` edits auto-restart Electron. That path keys off `main.js` reading `JOB_APPLIER_DEV_URL` (point the window at Vite) + `JOB_APPLIER_API_BASE` (reuse the external backend instead of spawning its own).
+`make electron` runs the dev shell (Phase 6) — it builds the web bundle and serves it in-process, so a UI tweak means a full rebuild + restart. For active development use `make electron-dev` instead: it runs the backend (`uvicorn --reload`) + the Vite dev server + Electron under `electronmon` concurrently, so Svelte/CSS edits hot-reload in place and edits to the shell's modules (listed in `electronmon.patterns` in [package.json](package.json)) auto-restart Electron. That path keys off `main.js` reading `JOB_APPLIER_DEV_URL` (point the window at Vite) + `JOB_APPLIER_API_BASE` (reuse the external backend instead of spawning its own).
 
 Only one copy of the app runs at a time: `main.js` takes Electron's single-instance lock, so a second launch quits before starting a backend and brings the first copy's window forward. `make electron-dev` skips the lock (it reuses the external backend, and electronmon's relaunch must not collide with the old process); `make electron` and the packaged app take it, with separate locks because their app names differ.
 
 The packaged app writes the backend's stdout/stderr to `logs/backend.log` in the data dir (`JOB_APPLIER_DATA_DIR`, else `app.getPath('userData')`), moving the previous run's to `backend.prev.log` at launch; the "Backend exited unexpectedly" dialog shows the path and the log's last lines. Dev runs keep the output in the terminal. Backups don't include `logs/`.
 
-External `http(s)` links open in the OS browser via `shell.openExternal` (a window-open + `will-navigate` handler in `main.js`); internal `127.0.0.1`/`localhost` URLs stay in-app.
+External `http(s)` links open in the OS browser via `shell.openExternal` (a window-open + `will-navigate` handler in [links.js](links.js)); internal `127.0.0.1`/`localhost` URLs stay in-app.
 
 ## Electron version
 
@@ -20,7 +22,7 @@ Pinned to **Electron 43** (`^43.3.0` — Chromium 150 / Node 24). It shipped on 
 
 Two things that make this a *verify-don't-assume* upgrade, both re-checked on 43:
 
-- **The print-session exfil guard.** Electron 35 changed `WebRequestFilter` semantics; the guard survives only because `main.js` passes **no** filter. See the comment on `PRINT_PARTITION` before touching it.
+- **The print-session exfil guard.** Electron 35 changed `WebRequestFilter` semantics; the guard survives only because [pdf.js](pdf.js) passes **no** filter. See the comment on `PRINT_PARTITION` before touching it.
 - **PDF page geometry.** Electron 42 changed the offscreen-rendering device scale factor to 1.0. `printToPDF` with `preferCSSPageSize` is unaffected — output measures 612x792pt (Letter), matching the `@page` rules in [drafts.py](../src/job_applier/drafts.py).
 
 `electron-builder` 25.1.8 packages Electron 43 with no changes, so that bump is independent (it's wanted separately for its own CVEs).
@@ -29,7 +31,7 @@ Two things that make this a *verify-don't-assume* upgrade, both re-checked on 43
 
 ## Fuses
 
-[scripts/fuses.mjs](scripts/fuses.mjs), the `afterPack` hook, flips five of Electron's fuses in every packaged build: `RunAsNode`, `EnableNodeOptionsEnvironmentVariable` and `EnableNodeCliInspectArguments` off, `EnableEmbeddedAsarIntegrityValidation` and `OnlyLoadAppFromAsar` on. With the defaults, other code on the machine could run under the app's signed identity via `ELECTRON_RUN_AS_NODE`, `NODE_OPTIONS=--require`, or `--inspect`, or swap in a modified `app.asar`. electron-builder 25.1.8 has no `electronFuses` option, hence the hook. It runs before macOS signing so the Developer ID signature covers the flipped binary, and it re-applies an ad-hoc signature first so unsigned Apple Silicon builds still launch. `OnlyLoadAppFromAsar` only governs where Electron finds the app's entry point; `main.js` still imports the SvelteKit `handler.js` from `resources/web/` and spawns the sidecar from `resources/backend/`.
+[scripts/fuses.mjs](scripts/fuses.mjs), the `afterPack` hook, flips five of Electron's fuses in every packaged build: `RunAsNode`, `EnableNodeOptionsEnvironmentVariable` and `EnableNodeCliInspectArguments` off, `EnableEmbeddedAsarIntegrityValidation` and `OnlyLoadAppFromAsar` on. With the defaults, other code on the machine could run under the app's signed identity via `ELECTRON_RUN_AS_NODE`, `NODE_OPTIONS=--require`, or `--inspect`, or swap in a modified `app.asar`. electron-builder 25.1.8 has no `electronFuses` option, hence the hook. It runs before macOS signing so the Developer ID signature covers the flipped binary, and it re-applies an ad-hoc signature first so unsigned Apple Silicon builds still launch. `OnlyLoadAppFromAsar` only governs where Electron finds the app's entry point; [web-server.js](web-server.js) still imports the SvelteKit `handler.js` from `resources/web/` and [backend.js](backend.js) spawns the sidecar from `resources/backend/`.
 
 What this rules out on a **packaged** build: `--inspect` (so main-process debugging) and Playwright's `_electron.launch`, which depends on it. Dev runs use the unmodified Electron in `node_modules`, so both still work there. To inspect a packaged build, launch it with `env -u ELECTRON_RUN_AS_NODE open -n job-applier.app --args --remote-debugging-port=9333` (a Chromium switch, not a fuse) and attach over CDP. Read the fuses of a build with `npx electron-fuses read --app <path>`.
 

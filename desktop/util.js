@@ -1,0 +1,86 @@
+// Small helpers shared by the shell's modules: loopback ports, the login
+// shell's PATH, and waiting for the backend's health check. Plain Node, no
+// Electron state.
+
+const { execSync } = require('node:child_process');
+const http = require('node:http');
+const net = require('node:net');
+const os = require('node:os');
+const path = require('node:path');
+
+function freePort() {
+	return new Promise((resolve, reject) => {
+		const srv = net.createServer();
+		srv.unref();
+		srv.on('error', reject);
+		srv.listen(0, '127.0.0.1', () => {
+			const { port } = srv.address();
+			srv.close(() => resolve(port));
+		});
+	});
+}
+
+// The renderer's localStorage (theme override, queue filters, draft cart) is
+// keyed to the window's origin. A random web port every launch means a new
+// origin and therefore empty localStorage each run, so prefer a fixed port and
+// only fall back to a free one if it's actually taken.
+const PREFERRED_WEB_PORT = 43117;
+
+function pickWebPort(preferred) {
+	return new Promise((resolve) => {
+		const probe = net.createServer();
+		probe.once('error', () => resolve(freePort()));
+		probe.listen(preferred, '127.0.0.1', () => probe.close(() => resolve(preferred)));
+	});
+}
+
+// GUI apps don't inherit the login-shell PATH, so `shutil.which("claude")` in the
+// backend would fail. Merge the login shell's PATH (+ common bins) into our env
+// before spawning the sidecar. No-op on Windows (GUI inherits PATH there).
+function resolveShellPath() {
+	const common = [
+		'/usr/local/bin',
+		'/opt/homebrew/bin',
+		'/home/linuxbrew/.linuxbrew/bin',
+		path.join(os.homedir(), '.local', 'bin'),
+		path.join(os.homedir(), '.bun', 'bin')
+	];
+	let merged = process.env.PATH || '';
+	if (process.platform !== 'win32') {
+		try {
+			const shell = process.env.SHELL || '/bin/bash';
+			const out = execSync(`${shell} -ilc 'printf %s "$PATH"'`, {
+				timeout: 5000,
+				encoding: 'utf8'
+			});
+			if (out && out.trim()) merged = out.trim();
+		} catch {
+			// login-shell probe failed — fall back to inherited PATH + common bins
+		}
+	}
+	const parts = merged.split(path.delimiter);
+	for (const dir of common) if (!parts.includes(dir)) parts.push(dir);
+	return parts.filter(Boolean).join(path.delimiter);
+}
+
+function waitForHealth(base, timeoutMs = 30000) {
+	const deadline = Date.now() + timeoutMs;
+	return new Promise((resolve) => {
+		const tick = () => {
+			const req = http.get(`${base}/api/health`, (res) => {
+				res.resume();
+				if (res.statusCode === 200) return resolve(true);
+				retry();
+			});
+			req.on('error', retry);
+			req.setTimeout(1000, () => req.destroy());
+		};
+		const retry = () => {
+			if (Date.now() > deadline) return resolve(false);
+			setTimeout(tick, 250);
+		};
+		tick();
+	});
+}
+
+module.exports = { freePort, PREFERRED_WEB_PORT, pickWebPort, resolveShellPath, waitForHealth };

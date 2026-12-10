@@ -5,7 +5,7 @@ truth, Workstream B) against the latest GitHub Release. This runs server-side so
 works in browser dev and is unit-testable by mocking ``httpx``.
 
 The **desktop app** auto-updates via electron-updater (two-phase Download → Restart;
-see ``desktop/main.js`` + ``web/src/lib/updater.svelte.ts``): the titlebar pill,
+see ``desktop/updater.js`` + ``web/src/lib/updater.svelte.ts``): the titlebar pill,
 popover, and Settings "About & updates" card are driven entirely by electron-updater
 events, not by this check. This endpoint is retained as a version-comparison API but
 is **no longer wired into the UI**; the UI reads the running version from

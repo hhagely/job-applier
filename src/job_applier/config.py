@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     resumes_dir: Path | None = None
     applications_dir: Path | None = None
     # 10 MiB. The desktop app's web server rejects bodies over BODY_SIZE_LIMIT
-    # (12M, set in desktop/main.js) before the upload reaches us: raise that too
+    # (12M, set in desktop/web-server.js) before the upload reaches us: raise that too
     # if this goes up, leaving room for multipart overhead.
     max_resume_bytes: int = 10 * 1024 * 1024
 

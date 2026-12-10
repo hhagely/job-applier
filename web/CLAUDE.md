@@ -18,7 +18,7 @@ Match-score band thresholds (green ≥80 / amber 65–79 / rose <65) are central
 
 `/` is the Queue (master–detail: list + read-only match-breakdown pane; full mutations still on `/jobs/[id]`); `/dashboard` is the landing view.
 
-Electron draws a frameless window and the SvelteKit titlebar provides the window controls (IPC in [../desktop/main.js](../desktop/main.js) / [../desktop/preload.js](../desktop/preload.js)); the controls only render when the `window.desktop` bridge is present. macOS is the exception: the window keeps its native traffic lights (`titleBarStyle: 'hidden'`), so on `platform === 'darwin'` the titlebar hides its own buttons and pads its left edge (`.titlebar.mac`) to clear them.
+Electron draws a frameless window and the SvelteKit titlebar provides the window controls (IPC in [../desktop/ipc.js](../desktop/ipc.js) / [../desktop/preload.js](../desktop/preload.js)); the controls only render when the `window.desktop` bridge is present. macOS is the exception: the window keeps its native traffic lights (`titleBarStyle: 'hidden'`), so on `platform === 'darwin'` the titlebar hides its own buttons and pads its left edge (`.titlebar.mac`) to clear them.
 
 ## Notes
 

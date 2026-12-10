@@ -1,5 +1,5 @@
 // Client-side mirror of the Electron auto-update state (electron-updater runs in
-// the main process; see desktop/main.js + preload.js). Single source of truth for
+// the main process; see desktop/updater.js + preload.js). Single source of truth for
 // the titlebar pill, the update popover, and the Settings "About & updates" card —
 // mirrors the design prototype's paintUpdate()/installUpdate()/checkForUpdates().
 //
@@ -62,7 +62,7 @@ export class Updater {
 	/**
 	 * GitHub release page for the pending update — what "release notes" links to.
 	 * Falls back to /latest before a version is known. The Electron shell opens
-	 * non-loopback URLs in the OS browser (see registerExternalLinks in main.js).
+	 * non-loopback URLs in the OS browser (see registerExternalLinks in desktop/links.js).
 	 */
 	get releaseUrl(): string {
 		const releases = 'https://github.com/hhagely/job-applier/releases';
