@@ -133,3 +133,12 @@ export function saveFilters(f: PersistedFilters): void {
 		/* quota / privacy mode — ignore */
 	}
 }
+
+/** A copy of `set` with `key` flipped in or out — facet chips and the row
+ *  checkboxes all toggle this way, and a new Set is what triggers reactivity. */
+export function toggleIn<T>(set: Set<T>, key: T): Set<T> {
+	const next = new Set(set);
+	if (next.has(key)) next.delete(key);
+	else next.add(key);
+	return next;
+}

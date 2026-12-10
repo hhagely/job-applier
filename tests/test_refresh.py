@@ -24,6 +24,7 @@ from sqlmodel import Session, SQLModel, create_engine, select
 from job_applier.models import SearchProfile, SourceSlug
 from job_applier import sources as sources_mod
 from job_applier.sources import refresh as refresh_mod
+from job_applier.sources import seeding, verify
 from job_applier.sources.companies import SeedBatch
 
 # Every source refresh_slugs discovers candidates for, plus Workday (re-verified
@@ -61,7 +62,7 @@ def _stub_feed(monkeypatch, candidates: dict[str, set[str]]) -> None:
 
 def _stub_verifiers(monkeypatch, verify) -> None:
     """Point all three verifiers at ``verify(slugs, *args)`` — no network."""
-    for name in ("_verify_many", "_verify_workable", "_verify_workday"):
+    for name in ("verify_get", "verify_workable", "verify_workday"):
         monkeypatch.setattr(refresh_mod, name, verify)
 
 
@@ -279,17 +280,17 @@ def test_seed_batch_is_applied_once_and_skips_stored_slugs(tmp_path, monkeypatch
     already stored under any casing, and isn't re-applied on the next start, so a
     company removed after it landed stays removed."""
     eng = _engine(tmp_path)
-    monkeypatch.setattr(refresh_mod, "engine", lambda: eng)
-    monkeypatch.setattr(refresh_mod, "_SEEDS", {"greenhouse": ["stripe"], "ashby": ["Notion"]})
+    monkeypatch.setattr(seeding, "engine", lambda: eng)
+    monkeypatch.setattr(seeding, "_SEEDS", {"greenhouse": ["stripe"], "ashby": ["Notion"]})
     _seed(eng, [SourceSlug(source="greenhouse", slug="stripe"),
                 SourceSlug(source="ashby", slug="Notion")])
     monkeypatch.setattr(
-        refresh_mod,
+        seeding,
         "SEED_BATCHES",
         {"uk": SeedBatch(boards={"greenhouse": ["monzo", "Stripe"], "ashby": ["Synthesia"]})},
     )
 
-    assert refresh_mod.seed_if_empty() == 2
+    assert seeding.seed_if_empty() == 2
 
     def slugs():
         with Session(eng) as s:
@@ -302,7 +303,7 @@ def test_seed_batch_is_applied_once_and_skips_stored_slugs(tmp_path, monkeypatch
     with Session(eng) as s:
         s.delete(s.exec(select(SourceSlug).where(SourceSlug.slug == "monzo")).one())
         s.commit()
-    assert refresh_mod.seed_if_empty() == 0
+    assert seeding.seed_if_empty() == 0
     assert ("greenhouse", "monzo") not in slugs()
 
 
@@ -310,17 +311,17 @@ def test_seed_batch_countries_tag_new_and_stored_boards_but_not_the_users(tmp_pa
     """The countries describe the board, so a stored row takes them too; a board the
     user added by hand stays theirs and is always scraped."""
     eng = _engine(tmp_path)
-    monkeypatch.setattr(refresh_mod, "engine", lambda: eng)
-    monkeypatch.setattr(refresh_mod, "_SEEDS", {})
+    monkeypatch.setattr(seeding, "engine", lambda: eng)
+    monkeypatch.setattr(seeding, "_SEEDS", {})
     _seed(eng, [SourceSlug(source="greenhouse", slug="dojo"),
                 SourceSlug(source="greenhouse", slug="tide", added_by_user=True)])
     monkeypatch.setattr(
-        refresh_mod,
+        seeding,
         "SEED_BATCHES",
         {"uk": SeedBatch(countries=("GB", "IE"), boards={"greenhouse": ["dojo", "tide", "ohme"]})},
     )
 
-    assert refresh_mod.seed_if_empty() == 1
+    assert seeding.seed_if_empty() == 1
 
     with Session(eng) as s:
         tags = {r.slug: r.countries for r in s.exec(select(SourceSlug))}
@@ -373,9 +374,9 @@ def test_pinpoint_only_counts_a_real_employers_postings(monkeypatch, postings, e
             return {"data": postings}
 
     monkeypatch.setattr(refresh_mod.httpx, "get", lambda *a, **k: Resp())
-    [(_, ok, count, _)] = refresh_mod.verify_slugs("pinpoint", ["acme"], max_workers=1)
+    [(_, ok, count, _)] = verify.verify_slugs("pinpoint", ["acme"], max_workers=1)
     assert ok and count == expected
-    assert refresh_mod.board_exists("pinpoint", ok, count) is (expected > 0)
+    assert verify.board_exists("pinpoint", ok, count) is (expected > 0)
 
 
 # ---- Bug 3: a failed check isn't a dead board -------------------------------
@@ -467,7 +468,7 @@ def test_workable_verify_stops_requesting_at_the_first_429(monkeypatch):
         return Resp()
 
     monkeypatch.setattr(refresh_mod.httpx, "post", post)
-    results = refresh_mod._verify_workable(["a", "b", "c"], max_workers=1)
+    results = verify.verify_workable(["a", "b", "c"], max_workers=1)
 
     assert len(calls) == 1
     assert [r[3] for r in results] == ["HTTP 429"] * 3

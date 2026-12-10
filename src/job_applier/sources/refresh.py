@@ -1,9 +1,9 @@
-"""Slug discovery + verification for per-company ingest sources.
+"""Slug discovery + re-verification for per-company ingest sources.
 
 The runtime source of truth for which slugs to fetch is the ``SourceSlug``
-table. This module fills that table — either from a small built-in seed
-(used on fresh ``job-applier init``) or from the SimplifyJobs community
-feed. The feed pass is reachable two ways: the ``refresh-slugs`` CLI command
+table. This module fills it from the SimplifyJobs community feed and
+re-verifies what's stored; the built-in seed lives in ``seeding``, the
+"is this board real" checks in ``verify``, and country scoping in ``scope``. The feed pass is reachable two ways: the ``refresh-slugs`` CLI command
 and ``POST /api/company-coverage/refresh`` (the "Update company list" button on
 ``/search``), which runs it as a background task via ``progress_cb``.
 
@@ -16,10 +16,8 @@ re-verified) — their slugs pack fields no public URL exposes.
 
 from __future__ import annotations
 
-import concurrent.futures as cf
 import logging
 import re
-import threading
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -27,88 +25,25 @@ from datetime import datetime, timezone
 import httpx
 from sqlmodel import Session, select
 
-from job_applier.contracts import BOARD_GONE_ERRORS, SEED_BATCH_KEY_PREFIX
-from job_applier.countries import US, markets_from_rows
-from job_applier.models import SearchProfile, SourceSlug, engine
-from job_applier.models.db import AppSetting
-from job_applier.sources.companies import (
-    ASHBY_COMPANIES,
-    GREENHOUSE_COMPANIES,
-    JIBE_TENANTS,
-    LEVER_COMPANIES,
-    ORACLE_SITES,
-    SEED_BATCHES,
-    SMARTRECRUITERS_COMPANIES,
-    WORKABLE_COMPANIES,
-    WORKDAY_BOARDS,
+from job_applier.contracts import BOARD_GONE_ERRORS
+from job_applier.models import SourceSlug, engine
+from job_applier.sources.verify import (
+    ASHBY_VERIFY,
+    CASE_INSENSITIVE_DEDUPE,
+    CASE_PRESERVING_SOURCES,
+    GH_VERIFY,
+    LV_VERIFY,
+    SR_VERIFY,
+    verify_get,
+    verify_pinpoint,
+    verify_teamtailor,
+    verify_workable,
+    verify_workday,
+    VerifyResult,
+    board_exists,
 )
-from job_applier.sources import (
-    ashby,
-    greenhouse,
-    jibe,
-    lever,
-    pinpoint,
-    smartrecruiters,
-    teamtailor,
-    workable,
-    workday,
-)
-from job_applier.sources.oracle import parse_slug as parse_oracle_slug
-from job_applier.sources.pinpoint import is_sample_board
-from job_applier.sources.workday import parse_slug as parse_workday_slug
 
 log = logging.getLogger(__name__)
-
-# Sources whose slug packs several structured fields into one delimited string
-# (Workday ``tenant|region|site``, Oracle ``apiHost|siteNumber|publicBase[|company]``).
-# A malformed pack makes ``parse_slug`` return None, which the adapter silently
-# filters out at ingest — no board, no error. Validate on write so a bad seed
-# entry surfaces as a warning instead of a slug that never ingests anything.
-_PACKED_SLUG_VALIDATORS = {
-    "workday": parse_workday_slug,
-    "oracle": parse_oracle_slug,
-}
-
-
-def _valid_slugs(source: str, slugs: list[str]) -> list[str]:
-    """Return the slugs that parse for ``source``, warning about any that don't.
-
-    A no-op for sources without a packed slug format."""
-    validate = _PACKED_SLUG_VALIDATORS.get(source)
-    if validate is None:
-        return list(slugs)
-    kept: list[str] = []
-    for slug in slugs:
-        if validate(slug) is None:
-            log.warning("skipping malformed %s slug (does not parse): %r", source, slug)
-        else:
-            kept.append(slug)
-    return kept
-
-# Built from each adapter's own endpoint so the scraper and the "is this board
-# real" check can't disagree about where a board lives.
-GH_VERIFY = greenhouse.API
-LV_VERIFY = f"{lever.API}?mode=json"
-ASHBY_VERIFY = ashby.API
-SR_VERIFY = f"{smartrecruiters.LIST_URL}?limit=1"
-JIBE_VERIFY = jibe.LIST_URL.replace("{tenant}", "{slug}") + "?page=1"
-PINPOINT_VERIFY = pinpoint.API
-TEAMTAILOR_VERIFY = teamtailor.FEED
-# Workable's verify is a POST with a body — handled by a dedicated helper.
-WORKABLE_VERIFY_URL = workable.LIST_URL
-# Few at a time: once Workable's limit trips, requests already in flight are wasted
-# against a block that can last a day.
-WORKABLE_VERIFY_WORKERS = 4
-
-# Sources whose "does this board exist" check is a plain GET returning either a
-# job list or a ``{"jobs": [...]}`` envelope, so they can share ``_verify_many``.
-GET_VERIFY_URLS = {
-    "greenhouse": GH_VERIFY,
-    "lever": LV_VERIFY,
-    "ashby": ASHBY_VERIFY,
-    "smartrecruiters": SR_VERIFY,
-    "jibe": JIBE_VERIFY,
-}
 
 # SimplifyJobs maintains community-sourced listings.json files updated via
 # GitHub Actions on every PR. We pull both repos and union the slugs.
@@ -126,46 +61,6 @@ SR_URL_RE = re.compile(
 ASHBY_URL_RE = re.compile(r"jobs\.ashbyhq\.com/([\w.-]+)", re.IGNORECASE)
 HEX_RE = re.compile(r"^[a-f0-9]{16,}$")
 NUMERIC_RE = re.compile(r"^\d+$")
-
-# Sources whose slug spelling must survive discovery verbatim. SmartRecruiters
-# because its API is genuinely case-sensitive (``Visa`` != ``visa``); Ashby
-# because its API accepts either casing but the adapter uses the slug as the
-# employer name shown in the queue (see sources/ashby.py), so lowercasing it
-# would rename "Notion" to "notion" everywhere.
-CASE_PRESERVING_SOURCES = {"smartrecruiters", "ashby"}
-
-# ...and the narrower set where two spellings are provably the SAME board, so
-# discovery may dedupe across casing. Only Ashby: its API returns identical
-# results for ``notion`` and ``Notion``. SmartRecruiters is deliberately absent
-# — its API is case-sensitive, so treating ``Visa`` and ``visa`` as one board
-# could silently skip a real one.
-_CASE_INSENSITIVE_DEDUPE = {"ashby"}
-
-# Sources whose API 404s a slug it doesn't know, which makes a 200 proof that
-# the board is real — even with zero open postings today. Everything else needs
-# at least one posting as proof of life, for two different reasons:
-# SmartRecruiters answers 200 with an empty list for ANY string (verified), so
-# "it responded" means nothing there; Workable 404s properly but keeps abandoned
-# accounts alive forever, so a long-squatted name still answers 200; Pinpoint
-# 404s too, but trial accounts sit under many real company names, so its verifier
-# counts a board of Pinpoint's sample jobs as empty.
-BOARDS_404_WHEN_MISSING = {"greenhouse", "lever", "ashby", "jibe", "teamtailor"}
-
-
-def board_exists(source: str, ok: bool, job_count: int | None) -> bool:
-    """Whether a verify result proves a board worth storing.
-
-    The single home for the per-source "is this real" rule, shared by feed
-    discovery and the manual add flow so the two can't drift. Getting this wrong
-    in either direction is costly: too lax floods the table with dead boards,
-    too strict hides a real employer who simply isn't hiring this week.
-    """
-    if not ok:
-        return False
-    if source in BOARDS_404_WHEN_MISSING:
-        return True
-    return (job_count or 0) > 0
-
 
 @dataclass
 class RefreshStats:
@@ -195,95 +90,6 @@ class RefreshStats:
     pp_disabled: int = 0
     tt_reverified: int = 0
     tt_disabled: int = 0
-
-
-def searched_countries(session: Session) -> set[str]:
-    """Every country a profile on this install searches, the US always among them."""
-    searched = {US}
-    for rows in session.exec(select(SearchProfile.markets)):
-        searched.update(market.country for market in markets_from_rows(rows))
-    return searched
-
-
-def board_is_searched(row: SourceSlug, searched: set[str]) -> bool:
-    """Whether a scrape should fetch this board, given ``searched_countries``.
-
-    Fetching costs network time and a request against the ATS's rate limit, so a
-    board only one country's searchers want waits until someone searches it.
-    """
-    return not row.countries or not searched.isdisjoint(row.countries)
-
-
-
-_SEEDS: dict[str, list[str]] = {
-    "greenhouse": GREENHOUSE_COMPANIES,
-    "lever": LEVER_COMPANIES,
-    "ashby": ASHBY_COMPANIES,
-    "workday": WORKDAY_BOARDS,
-    "workable": WORKABLE_COMPANIES,
-    "smartrecruiters": SMARTRECRUITERS_COMPANIES,
-    "jibe": JIBE_TENANTS,
-    "oracle": ORACLE_SITES,
-}
-
-
-def seed_if_empty() -> int:
-    """Seed each source's slugs from companies.py if that source has no rows,
-    then apply any ``SEED_BATCHES`` this install hasn't had yet.
-
-    Per-source so adding a new source (e.g. Ashby) on an existing install picks
-    up its seed on the next ``init`` without disturbing the populated sources.
-    Returns total rows inserted across all sources.
-    """
-    inserted = 0
-    with Session(engine()) as session:
-        for source, slugs in _SEEDS.items():
-            existing = session.exec(
-                select(SourceSlug).where(SourceSlug.source == source).limit(1)
-            ).first()
-            if existing is not None:
-                continue
-            valid = _valid_slugs(source, slugs)
-            session.add_all(SourceSlug(source=source, slug=s) for s in valid)
-            inserted += len(valid)
-        inserted += _apply_seed_batches(session)
-        session.commit()
-    return inserted
-
-
-def _apply_seed_batches(session: Session) -> int:
-    """Insert the slugs of every ``SEED_BATCHES`` entry this install hasn't had.
-
-    The base seed above only fills an empty source, so a company added to it
-    later never reaches an existing install. A batch reaches every install once:
-    its name is recorded in ``AppSetting`` when applied, so a row the user later
-    removes isn't put back on the next start. A slug already stored (by the
-    feed, the base seed, or the user) gets no second row, matched
-    case-insensitively like feed discovery, but does take the batch's countries,
-    since they describe the board. One the user added by hand stays theirs: they
-    asked for it, so it's always scraped. The caller commits.
-    """
-    inserted = 0
-    for name, batch in SEED_BATCHES.items():
-        key = f"{SEED_BATCH_KEY_PREFIX}{name}"
-        if session.get(AppSetting, key) is not None:
-            continue
-        for source, slugs in batch.boards.items():
-            stored = {
-                row.slug.lower(): row
-                for row in session.exec(select(SourceSlug).where(SourceSlug.source == source))
-            }
-            for slug in _valid_slugs(source, slugs):
-                row = stored.get(slug.lower())
-                if row is None:
-                    session.add(
-                        SourceSlug(source=source, slug=slug, countries=list(batch.countries))
-                    )
-                    inserted += 1
-                elif batch.countries and not row.added_by_user:
-                    row.countries = list(batch.countries)
-        session.add(AppSetting(key=key, value=datetime.now(timezone.utc).isoformat()))
-    return inserted
 
 
 # Progress steps reported through ``progress_cb``: one for the feed fetch, one per
@@ -357,30 +163,30 @@ def refresh_slugs(
     # Each pass: verify with no session open, then persist in its own short
     # transaction. Failure isolation is therefore per pass — a pass that dies
     # keeps what the passes before it committed.
-    gh_results = _verify_many(new_gh, GH_VERIFY, max_workers)
+    gh_results = verify_get(new_gh, GH_VERIFY, max_workers)
     _insert_verified("greenhouse", gh_results, stats, "gh_added")
     _step(f"checked {len(new_gh)} new Greenhouse boards")
 
-    lv_results = _verify_many(new_lv, LV_VERIFY, max_workers)
+    lv_results = verify_get(new_lv, LV_VERIFY, max_workers)
     _insert_verified("lever", lv_results, stats, "lv_added")
     _step(f"checked {len(new_lv)} new Lever boards")
 
-    wk_results = _verify_workable(new_wk, max_workers)
+    wk_results = verify_workable(new_wk, max_workers)
     _insert_verified("workable", wk_results, stats, "wk_added")
     _step(f"checked {len(new_wk)} new Workable boards")
 
-    sr_results = _verify_many(new_sr, SR_VERIFY, max_workers)
+    sr_results = verify_get(new_sr, SR_VERIFY, max_workers)
     _insert_verified("smartrecruiters", sr_results, stats, "sr_added")
     _step(f"checked {len(new_sr)} new SmartRecruiters boards")
 
-    ashby_results = _verify_many(new_ashby, ASHBY_VERIFY, max_workers)
+    ashby_results = verify_get(new_ashby, ASHBY_VERIFY, max_workers)
     _insert_verified("ashby", ashby_results, stats, "ashby_added")
     _step(f"checked {len(new_ashby)} new Ashby boards")
 
     if reverify_existing:
         _apply_reverify(
             source="greenhouse",
-            results=_verify_many(sorted(existing["greenhouse"]), GH_VERIFY, max_workers),
+            results=verify_get(sorted(existing["greenhouse"]), GH_VERIFY, max_workers),
             stats=stats,
             reverified_field="gh_reverified",
             disabled_field="gh_disabled",
@@ -388,7 +194,7 @@ def refresh_slugs(
         _step(f"re-checked {len(existing['greenhouse'])} Greenhouse boards")
         _apply_reverify(
             source="lever",
-            results=_verify_many(sorted(existing["lever"]), LV_VERIFY, max_workers),
+            results=verify_get(sorted(existing["lever"]), LV_VERIFY, max_workers),
             stats=stats,
             reverified_field="lv_reverified",
             disabled_field="lv_disabled",
@@ -396,7 +202,7 @@ def refresh_slugs(
         _step(f"re-checked {len(existing['lever'])} Lever boards")
         _apply_reverify(
             source="ashby",
-            results=_verify_many(sorted(existing["ashby"]), ASHBY_VERIFY, max_workers),
+            results=verify_get(sorted(existing["ashby"]), ASHBY_VERIFY, max_workers),
             stats=stats,
             reverified_field="ashby_reverified",
             disabled_field="ashby_disabled",
@@ -404,7 +210,7 @@ def refresh_slugs(
         _step(f"re-checked {len(existing['ashby'])} Ashby boards")
         _apply_reverify(
             source="workday",
-            results=_verify_workday(sorted(existing["workday"]), max_workers),
+            results=verify_workday(sorted(existing["workday"]), max_workers),
             stats=stats,
             reverified_field="workday_reverified",
             disabled_field="workday_disabled",
@@ -412,7 +218,7 @@ def refresh_slugs(
         _step(f"re-checked {len(existing['workday'])} Workday boards")
         _apply_reverify(
             source="workable",
-            results=_verify_workable(sorted(existing["workable"]), max_workers),
+            results=verify_workable(sorted(existing["workable"]), max_workers),
             stats=stats,
             reverified_field="wk_reverified",
             disabled_field="wk_disabled",
@@ -420,7 +226,7 @@ def refresh_slugs(
         _step(f"re-checked {len(existing['workable'])} Workable boards")
         _apply_reverify(
             source="smartrecruiters",
-            results=_verify_many(sorted(existing["smartrecruiters"]), SR_VERIFY, max_workers),
+            results=verify_get(sorted(existing["smartrecruiters"]), SR_VERIFY, max_workers),
             stats=stats,
             reverified_field="sr_reverified",
             disabled_field="sr_disabled",
@@ -428,7 +234,7 @@ def refresh_slugs(
         _step(f"re-checked {len(existing['smartrecruiters'])} SmartRecruiters boards")
         _apply_reverify(
             source="pinpoint",
-            results=_verify_pinpoint(sorted(existing["pinpoint"]), max_workers),
+            results=verify_pinpoint(sorted(existing["pinpoint"]), max_workers),
             stats=stats,
             reverified_field="pp_reverified",
             disabled_field="pp_disabled",
@@ -436,7 +242,7 @@ def refresh_slugs(
         _step(f"re-checked {len(existing['pinpoint'])} Pinpoint boards")
         _apply_reverify(
             source="teamtailor",
-            results=_verify_teamtailor(sorted(existing["teamtailor"]), max_workers),
+            results=verify_teamtailor(sorted(existing["teamtailor"]), max_workers),
             stats=stats,
             reverified_field="tt_reverified",
             disabled_field="tt_disabled",
@@ -448,7 +254,7 @@ def refresh_slugs(
 
 def _insert_verified(
     source: str,
-    results: list["_VerifyResult"],
+    results: list["VerifyResult"],
     stats: RefreshStats,
     stats_field: str,
 ) -> None:
@@ -484,7 +290,7 @@ def _insert_verified(
 def _apply_reverify(
     *,
     source: str,
-    results: list["_VerifyResult"],
+    results: list["VerifyResult"],
     stats: RefreshStats,
     reverified_field: str,
     disabled_field: str,
@@ -618,12 +424,12 @@ def _new_slugs(
 ) -> list[str]:
     """Candidates not already in the table, sorted for stable progress labels.
 
-    For ``_CASE_INSENSITIVE_DEDUPE`` sources the comparison ignores casing: the
+    For ``CASE_INSENSITIVE_DEDUPE`` sources the comparison ignores casing: the
     seed spells Ashby boards ``Notion`` while a feed URL might say ``notion``,
     and those are the same board — inserting both would double-ingest the
     company. Every other source compares exactly.
     """
-    if source in _CASE_INSENSITIVE_DEDUPE:
+    if source in CASE_INSENSITIVE_DEDUPE:
         seen = {slug.lower() for slug in existing}
         return sorted(s for s in candidates if s.lower() not in seen)
     return sorted(candidates - set(existing))
@@ -648,180 +454,3 @@ def _existing_slugs(sources: list[str]) -> dict[str, set[str]]:
     return found
 
 
-# (slug, ok, job_count_or_None, error_str_or_None) — one verification outcome.
-_VerifyResult = tuple[str, bool, "int | None", "str | None"]
-
-
-def _run_verifier(
-    slugs: list[str],
-    check: Callable[[str], _VerifyResult],
-    max_workers: int,
-) -> list[_VerifyResult]:
-    """Run ``check`` across ``slugs`` in a thread pool. Shared skeleton for the
-    three per-source verifiers, which differ only in the per-slug ``check`` body.
-    """
-    if not slugs:
-        return []
-    results: list[_VerifyResult] = []
-    with cf.ThreadPoolExecutor(max_workers=max_workers) as ex:
-        for r in ex.map(check, slugs):
-            results.append(r)
-    return results
-
-
-def verify_slugs(
-    source: str, slugs: list[str], max_workers: int = 8, timeout: float = 20
-) -> list[_VerifyResult]:
-    """Check ``slugs`` against ``source``'s live API, one result per slug.
-
-    The public entry point onto the per-source verifiers, used by the manual
-    "add a company" flow (``sources.discover``) so a hand-added board is proven
-    to exist before it's stored. Raises ``ValueError`` for a source with no
-    verifier (Oracle — its packed slug can't be checked from a name or URL).
-    """
-    if not slugs:
-        return []
-    url_template = GET_VERIFY_URLS.get(source)
-    if url_template is not None:
-        return _verify_many(slugs, url_template, max_workers, timeout=timeout)
-    if source == "workable":
-        return _verify_workable(slugs, max_workers, timeout=timeout)
-    if source == "pinpoint":
-        return _verify_pinpoint(slugs, max_workers, timeout=timeout)
-    if source == "teamtailor":
-        return _verify_teamtailor(slugs, max_workers, timeout=timeout)
-    if source == "workday":
-        return _verify_workday(slugs, max_workers, timeout=timeout)
-    raise ValueError(f"no board verifier for source {source!r}")
-
-
-def _verify_many(
-    slugs: list[str], url_template: str, max_workers: int, timeout: float = 20
-) -> list[_VerifyResult]:
-    def check(slug: str) -> _VerifyResult:
-        try:
-            r = httpx.get(
-                url_template.format(slug=slug), timeout=timeout, follow_redirects=True
-            )
-            if r.status_code != 200:
-                return (slug, False, None, f"HTTP {r.status_code}")
-            payload = r.json()
-            if isinstance(payload, dict):
-                count = len(payload.get("jobs", []))
-            elif isinstance(payload, list):
-                count = len(payload)
-            else:
-                count = 0
-            return (slug, True, count, None)
-        except Exception as e:  # noqa: BLE001 — we want to capture the error string
-            return (slug, False, None, str(e))
-
-    return _run_verifier(slugs, check, max_workers)
-
-
-def _verify_pinpoint(
-    slugs: list[str], max_workers: int, timeout: float = 20
-) -> list[_VerifyResult]:
-    """Pinpoint's envelope is ``{"data": [...]}``, and a trial account's sample jobs
-    count as no jobs, so ``board_exists`` rejects it."""
-
-    def check(slug: str) -> _VerifyResult:
-        try:
-            r = httpx.get(
-                PINPOINT_VERIFY.format(slug=slug), timeout=timeout, follow_redirects=True
-            )
-            if r.status_code != 200:
-                return (slug, False, None, f"HTTP {r.status_code}")
-            postings = r.json().get("data") or []
-            return (slug, True, 0 if is_sample_board(postings) else len(postings), None)
-        except Exception as e:  # noqa: BLE001 — we want to capture the error string
-            return (slug, False, None, str(e))
-
-    return _run_verifier(slugs, check, max_workers)
-
-
-def _verify_teamtailor(
-    slugs: list[str], max_workers: int, timeout: float = 20
-) -> list[_VerifyResult]:
-    """Teamtailor's feed is RSS, so it can't share ``_verify_many``'s JSON parse."""
-
-    def check(slug: str) -> _VerifyResult:
-        try:
-            r = httpx.get(
-                TEAMTAILOR_VERIFY.format(slug=slug), timeout=timeout, follow_redirects=True
-            )
-            if r.status_code != 200:
-                return (slug, False, None, f"HTTP {r.status_code}")
-            return (slug, True, r.text.count("<item>"), None)
-        except Exception as e:  # noqa: BLE001 — we want to capture the error string
-            return (slug, False, None, str(e))
-
-    return _run_verifier(slugs, check, max_workers)
-
-
-def _verify_workable(
-    slugs: list[str], max_workers: int, timeout: float = 20
-) -> list[_VerifyResult]:
-    """Workable's list endpoint is POST-only with a JSON body, so it can't share
-    ``_verify_many``'s GET ``check``. Returns the response's ``total`` as the count
-    so the caller can skip dead boards (total == 0).
-
-    The first 429 ends the pass: Workable's block can last a day (``sources/workable``)
-    and it covers the scrape too, so the rest report the same error unrequested."""
-    limited = threading.Event()
-
-    def check(slug: str) -> _VerifyResult:
-        if limited.is_set():
-            return (slug, False, None, "HTTP 429")
-        try:
-            r = httpx.post(
-                WORKABLE_VERIFY_URL.format(slug=slug),
-                json={"query": ""},
-                timeout=timeout,
-                follow_redirects=True,
-            )
-            if r.status_code == 429:
-                limited.set()
-            if r.status_code != 200:
-                return (slug, False, None, f"HTTP {r.status_code}")
-            payload = r.json()
-            count = payload.get("total") if isinstance(payload, dict) else 0
-            return (slug, True, count, None)
-        except Exception as e:  # noqa: BLE001 — capture the error string
-            return (slug, False, None, str(e))
-
-    return _run_verifier(slugs, check, min(max_workers, WORKABLE_VERIFY_WORKERS))
-
-
-def _verify_workday(
-    slugs: list[str], max_workers: int, timeout: float = 20
-) -> list[_VerifyResult]:
-    """Workday's CXS jobs endpoint is POST-only and tenant-specific, so it can't
-    share ``_verify_many``'s GET ``check``. Slugs are ``tenant|region|site``.
-
-    A 422 ("Unprocessable Entity") means the tenant rejects the public CXS
-    body shape — that's a permanent rejection, not a transient error, so we
-    treat it as failure and let the disable path mark the row.
-    """
-
-    def check(slug: str) -> _VerifyResult:
-        board = parse_workday_slug(slug)
-        if board is None:
-            return (slug, False, None, "malformed slug")
-        try:
-            r = httpx.post(
-                board.jobs_url,
-                json={"appliedFacets": {}, "limit": 1, "offset": 0, "searchText": ""},
-                headers=workday.REQUEST_HEADERS,
-                timeout=timeout,
-                follow_redirects=True,
-            )
-            if r.status_code != 200:
-                return (slug, False, None, f"HTTP {r.status_code}")
-            payload = r.json()
-            count = payload.get("total") if isinstance(payload, dict) else None
-            return (slug, True, count, None)
-        except Exception as e:  # noqa: BLE001 — capture the error string
-            return (slug, False, None, str(e))
-
-    return _run_verifier(slugs, check, max_workers)

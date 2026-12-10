@@ -1417,7 +1417,7 @@ class SeedBatch:
 
 # The lists above only fill a source with no rows, so a company added to them
 # never reaches an existing install; a batch here reaches every install exactly
-# once (see ``refresh._apply_seed_batches``). Add new companies as a new batch
+# once (see ``seeding._apply_seed_batches``). Add new companies as a new batch
 # rather than editing an applied one: an install that already recorded a batch
 # name won't look at it again.
 #

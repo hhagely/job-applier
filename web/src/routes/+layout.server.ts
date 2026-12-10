@@ -4,11 +4,8 @@ import { serverApiBase } from '$lib/apiBase.server';
 import { isUnreviewed } from '$lib/jobFilters';
 import { scoreBand } from '$lib/score';
 import { deriveProfile } from '$lib/shell/profile';
-// Set by the onboarding wizard's "Skip / Finish" so a resume-less user isn't
-// re-trapped in the guided flow on every navigation (the redirect is not a hard gate).
 import { markOnboardingDismissed, onboardingDismissed } from '$lib/onboarding.server';
 import type { LayoutServerLoad } from './$types';
-
 
 export interface ShellCounts {
 	/** Total non-archived jobs on the passed queue. */

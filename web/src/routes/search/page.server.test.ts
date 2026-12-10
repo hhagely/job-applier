@@ -11,7 +11,8 @@ const { api } = vi.hoisted(() => ({
 		deleteSearchProfile: vi.fn(),
 		saveSearchProfile: vi.fn(),
 		getSearchProfile: vi.fn(),
-		clearRecommendations: vi.fn()
+		clearRecommendations: vi.fn(),
+		startSuggestRoles: vi.fn()
 	}
 }));
 vi.mock('$lib/api', async (importOriginal) => ({
@@ -208,5 +209,21 @@ describe('title keywords', () => {
 			await run('acceptDraft', { mode: 'replace' });
 			expect(saved().title_terms).toEqual(['Project Manager', 'program manager']);
 		});
+	});
+});
+
+describe('suggest', () => {
+	it('returns the started task id for the runner to track', async () => {
+		api.startSuggestRoles.mockResolvedValue({ task_id: 't-1' });
+		expect(await run('suggest', {})).toEqual({ task_id: 't-1' });
+	});
+
+	it('passes the API refusal through as a failure', async () => {
+		api.startSuggestRoles.mockRejectedValue(
+			new ApiError('409', 409, 'no active resume — upload one on the Resume page')
+		);
+		const r = (await run('suggest', {})) as Failure;
+		expect(r.status).toBe(409);
+		expect(r.data.error).toMatch(/no active resume/);
 	});
 });

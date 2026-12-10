@@ -498,7 +498,7 @@ def test_draft_batch_worker_drafts_each_and_tolerates_failure(monkeypatch):
     """The worker advances one step per job and records a failing job without
     aborting the rest of the batch."""
     from job_applier.ai import scoring, tasks
-    from job_applier.api import ai as ai_endpoints
+    from job_applier.ai import runs as ai_runs
 
     e = _engine()
     with Session(e) as s:
@@ -521,7 +521,7 @@ def test_draft_batch_worker_drafts_each_and_tolerates_failure(monkeypatch):
     monkeypatch.setattr(drafting, "generate_draft", _fake_generate)
 
     state = tasks.TaskState(id="t1", kind="draft_batch", total=len(ids))
-    ai_endpoints._run_draft_batch(state, provider="claude", model=None, job_ids=ids)
+    ai_runs.run_draft_batch(state, provider="claude", model=None, job_ids=ids)
 
     assert drafted == ids
     assert state.done == 2
@@ -632,7 +632,7 @@ def test_failed_tailored_rescore_keeps_the_draft_and_the_session(tmp_path, monke
 
 def test_draft_batch_keeps_going_after_a_job_leaves_the_session_dirty(monkeypatch):
     from job_applier.ai import scoring, tasks
-    from job_applier.api import ai as ai_endpoints
+    from job_applier.ai import runs as ai_runs
 
     e = _engine()
     with Session(e) as s:
@@ -646,7 +646,7 @@ def test_draft_batch_keeps_going_after_a_job_leaves_the_session_dirty(monkeypatc
 
     monkeypatch.setattr(drafting, "generate_draft", _fake_generate)
     state = tasks.TaskState(id="t2", kind="draft_batch", total=2)
-    ai_endpoints._run_draft_batch(state, provider="claude", model=None, job_ids=ids)
+    ai_runs.run_draft_batch(state, provider="claude", model=None, job_ids=ids)
 
     assert len(state.errors) == 1
     assert f"{ids[1]}  drafted  Job Two" in state.results

@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { enhance } from '$app/forms';
+	import { applyAction, enhance } from '$app/forms';
+	import type { SubmitFunction } from '@sveltejs/kit';
 	import { whileBusy } from '$lib/busy';
 	import { untrack } from 'svelte';
 	import ScoreProgress from '$lib/ScoreProgress.svelte';
@@ -60,7 +61,30 @@
 
 	let draft = $derived(profile.recommendations_draft);
 	const hasProvider = $derived(Boolean(data.aiProvider));
-	let suggesting = $state(false);
+	// Suggest-roles runs as a background task (a CLI call of a minute or more), so
+	// leaving the page doesn't lose it; the draft card appears when it settles.
+	const suggestRun = createTaskRunner({
+		kind: 'suggest_roles',
+		ref: () => String(profile.id ?? ''),
+		failMessage: 'Could not start the suggestion.'
+	});
+	// The run's result arrives through the loader (the layout re-runs it when the
+	// task settles), but `profile` prefers `form.profile`, which an earlier Save /
+	// Apply / Dismiss left behind. Applying the start result replaces that stale
+	// action data with `{ task_id }`, so the page reads the loader's profile again.
+	const startSuggest: SubmitFunction = async (input) => {
+		const done = await suggestRun.enhance(input);
+		return async (opts) => {
+			await done?.(opts);
+			if (opts.result.type === 'success') await applyAction(opts.result);
+		};
+	};
+	const suggestError = $derived(
+		suggestRun.error ??
+			(suggestRun.snap?.status === 'error'
+				? `Suggestion failed: ${suggestRun.snap.errors[0] ?? 'unknown error'}`
+				: null)
+	);
 </script>
 
 <div class="view-head">
@@ -106,6 +130,7 @@
 		{/if}
 		{#if form?.message}<p class="banner ok">{form.message}</p>{/if}
 		{#if form?.error}<p class="err-text">{form.error}</p>{/if}
+		{#if suggestError}<p class="err-text">{suggestError}</p>{/if}
 
 		{#if draft}
 			<div class="card" style="border-color:var(--accent)">
@@ -147,15 +172,15 @@
 						<form
 							method="POST"
 							action="?/suggest"
-							use:enhance={whileBusy((b) => (suggesting = b))}
+							use:enhance={startSuggest}
 						>
 							<button
 								type="submit"
 								class="btn sm"
-								disabled={suggesting || !data.hasResume}
+								disabled={suggestRun.busy || !data.hasResume}
 								title={data.hasResume ? undefined : 'Upload a resume first'}
 							>
-								{suggesting ? 'Analyzing resume…' : 'Suggest roles from resume'}
+								{suggestRun.busy ? 'Analyzing resume…' : 'Suggest roles from resume'}
 							</button>
 						</form>
 					{/if}

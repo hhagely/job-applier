@@ -6,7 +6,7 @@ Public per-company endpoint:
 No auth. Returns JSON with a ``jobs`` array. The API accepts a slug in any
 casing, but slugs keep their branded spelling (``Notion``, ``Linear``,
 ``Vercel``) because this adapter shows the slug as the employer name in the
-queue (see ``CASE_PRESERVING_SOURCES`` in ``refresh.py``).
+queue (see ``CASE_PRESERVING_SOURCES`` in ``verify.py``).
 """
 
 from __future__ import annotations
@@ -16,26 +16,21 @@ from collections.abc import Iterable
 
 import httpx
 
-from job_applier.sources.base import RawJob, fetch_boards, looks_remote, parse_iso_date
+from job_applier.sources.base import BoardSource, RawJob, looks_remote, parse_iso_date
 
 log = logging.getLogger(__name__)
 
 API = "https://api.ashbyhq.com/posting-api/job-board/{slug}"
 
 
-class AshbySource:
+class AshbySource(BoardSource):
     name = "ashby"
+    # OpenAI's board is ~10MB / ~45s — give every Ashby board a generous
+    # ceiling rather than tuning per-slug.
+    timeout = 120.0
 
-    def __init__(self, company_slugs: list[str]) -> None:
-        self.company_slugs = company_slugs
-
-    def fetch(self) -> Iterable[RawJob]:
-        # OpenAI's board is ~10MB / ~45s — give every Ashby board a generous
-        # ceiling rather than tuning per-slug.
-        with httpx.Client(timeout=120.0, follow_redirects=True) as client:
-            yield from fetch_boards(
-                self.company_slugs, lambda slug: _fetch_board(client, slug), source=self.name
-            )
+    def fetch_board(self, client: httpx.Client, slug: str) -> Iterable[RawJob]:
+        return _fetch_board(client, slug)
 
 
 def _fetch_board(client: httpx.Client, slug: str) -> Iterable[RawJob]:

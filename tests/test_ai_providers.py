@@ -11,6 +11,8 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, create_engine, select
 
 from job_applier import services
+from job_applier.ai import model_choice
+from job_applier.ai import runs as ai_runs
 from job_applier.ai import providers
 from job_applier.api.app import app
 from job_applier.contracts import AI_MODEL_KEY_LEGACY, ai_model_key
@@ -261,50 +263,48 @@ def test_resolve_scoring_model_fallback_chain():
     engine = _mem_session()
     with Session(engine) as s:
         # No override -> provider's built-in default.
-        assert ai_mod.resolve_scoring_model(s, "claude") == "sonnet"
+        assert model_choice.resolve_scoring_model(s, "claude") == "sonnet"
         # Explicit override wins over the default.
         set_setting(s, ai_mod.AI_SCORING_MODEL_KEY, "haiku")
-        assert ai_mod.resolve_scoring_model(s, "claude") == "haiku"
+        assert model_choice.resolve_scoring_model(s, "claude") == "haiku"
         # Cleared override + a provider with no default -> the generation model.
         set_setting(s, ai_mod.AI_SCORING_MODEL_KEY, "")
         set_setting(s, ai_model_key("ollama"), "llama3.1")
-        assert ai_mod.resolve_scoring_model(s, "ollama") == "llama3.1"
+        assert model_choice.resolve_scoring_model(s, "ollama") == "llama3.1"
         # ...and that generation model is the *provider's own*, so it can't leak
         # into another provider's scoring run.
-        assert ai_mod.resolve_scoring_model(s, "codex") is None
+        assert model_choice.resolve_scoring_model(s, "codex") is None
 
 
 def test_generation_model_is_per_provider():
-    from job_applier.api import ai as ai_mod
 
     engine = _mem_session()
     with Session(engine) as s:
-        assert ai_mod.generation_model(s, "ollama") is None
+        assert model_choice.generation_model(s, "ollama") is None
         set_setting(s, ai_model_key("ollama"), "llama3.1")
-        assert ai_mod.generation_model(s, "ollama") == "llama3.1"
+        assert model_choice.generation_model(s, "ollama") == "llama3.1"
         # A model typed for one CLI is meaningless to another and must not be read
         # back for it — this is the drift that broke drafting after a switch.
-        assert ai_mod.generation_model(s, "claude") is None
+        assert model_choice.generation_model(s, "claude") is None
         # Cleared reads as "use the CLI's own default", not as "".
         set_setting(s, ai_model_key("ollama"), "")
-        assert ai_mod.generation_model(s, "ollama") is None
+        assert model_choice.generation_model(s, "ollama") is None
 
 
 def test_legacy_global_model_is_honored_for_ollama_only():
     """Installs predating the namespacing kept one un-suffixed ``ai_model`` row.
     Settings only rendered that input for Ollama, so it keeps working there — and
     nowhere else, which is what stops it reaching a newly-selected CLI."""
-    from job_applier.api import ai as ai_mod
 
     engine = _mem_session()
     with Session(engine) as s:
         set_setting(s, AI_MODEL_KEY_LEGACY, "qwen2.5:14b")
-        assert ai_mod.generation_model(s, "ollama") == "qwen2.5:14b"
-        assert ai_mod.generation_model(s, "claude") is None
-        assert ai_mod.generation_model(s, "gemini") is None
+        assert model_choice.generation_model(s, "ollama") == "qwen2.5:14b"
+        assert model_choice.generation_model(s, "claude") is None
+        assert model_choice.generation_model(s, "gemini") is None
         # A saved Ollama model supersedes it.
         set_setting(s, ai_model_key("ollama"), "llama3.1")
-        assert ai_mod.generation_model(s, "ollama") == "llama3.1"
+        assert model_choice.generation_model(s, "ollama") == "llama3.1"
 
 
 def test_run_unknown_provider_raises():
@@ -808,9 +808,9 @@ def test_score_pending_scores_exactly_the_ids_it_is_given(
     # Run the worker body inline (no thread) with the scorer stubbed: the ids we
     # asked for are the ids scoring is handed.
     scored: dict = {}
-    monkeypatch.setattr(ai_mod.scoring, "open_session", lambda: Session(engine))
+    monkeypatch.setattr(ai_runs.scoring, "open_session", lambda: Session(engine))
     monkeypatch.setattr(
-        ai_mod.scoring, "score_pending", lambda _s, **kw: scored.update(kw) or []
+        ai_runs.scoring, "score_pending", lambda _s, **kw: scored.update(kw) or []
     )
     started["fn"](ai_tasks.TaskState(id="t-1", kind="score_pending", total=1))
     assert scored["job_ids"] == [job_id]

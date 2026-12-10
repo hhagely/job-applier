@@ -6,7 +6,7 @@ A single worker within a lane gives a serialized queue for free — starting a
 second batch while one runs queues it instead of racing.
 
 There are two lanes, because the reason to serialize only applies to one of them.
-AI tasks (scoring, drafting) share a worker on purpose: concurrent CLI spawns race
+AI tasks (scoring, drafting, suggest-roles) share a worker on purpose: concurrent CLI spawns race
 the same provider login and burn the same subscription window. Network-lane tasks
 (``ingest``, ``refresh_companies``, and the CPU/DB-bound ``match``) never shell out
 to a provider, so they have no such constraint, and putting them in
@@ -46,10 +46,6 @@ TaskStatus = Literal["running", "done", "error"]
 # A serialized JSON-safe view of a TaskState, as pushed to subscribers.
 TaskSnapshot = dict
 
-# Task kinds that only touch the network + DB, never an AI CLI. These get their
-# own worker so a long scrape doesn't hold up scoring/drafting; everything else
-# shares the AI lane, where serializing is the point (see the module docstring).
-# ``match`` is DB-only; it rides this lane so it queues behind a scrape's writes.
 # The task kinds, named once. The frontend's progress labels (KIND_LABELS in
 # web/src/lib/taskStream.svelte.ts) key on these strings; a test keeps them in step.
 INGEST = "ingest"
@@ -58,8 +54,15 @@ MATCH = "match"
 SCORE_PENDING = "score_pending"
 DRAFT = "draft"
 DRAFT_BATCH = "draft_batch"
-TASK_KINDS = frozenset({INGEST, REFRESH_COMPANIES, MATCH, SCORE_PENDING, DRAFT, DRAFT_BATCH})
+SUGGEST_ROLES = "suggest_roles"
+TASK_KINDS = frozenset(
+    {INGEST, REFRESH_COMPANIES, MATCH, SCORE_PENDING, DRAFT, DRAFT_BATCH, SUGGEST_ROLES}
+)
 
+# Task kinds that only touch the network + DB, never an AI CLI. These get their
+# own worker so a long scrape doesn't hold up scoring/drafting; everything else
+# shares the AI lane, where serializing is the point (see the module docstring).
+# ``match`` is DB-only; it rides this lane so it queues behind a scrape's writes.
 NET_KINDS = frozenset({INGEST, REFRESH_COMPANIES, MATCH})
 AI_LANE = "ai"
 NET_LANE = "net"
