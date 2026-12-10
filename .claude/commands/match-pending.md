@@ -44,7 +44,11 @@ subscription instead of paying for API tokens.
 
 6. **Auto-archive low scorers**: collect the ids of every job you scored **below 60**
    in this run (score `< 60`, so 60 itself survives — this includes the 0-scored
-   disqualifications above). Archive them in one call:
+   disqualifications above) **that is still untriaged**: its `application` is `null`
+   or its status is `new`. Never archive a job the user has acted on (`interested`,
+   `drafted`, `applied`, ...), even with a low score; re-read the job right before
+   archiving if the run took a while, since the user may have triaged it meanwhile.
+   This matches the in-app scorer. Archive them in one call:
    ```
    curl -sS -X POST http://127.0.0.1:8000/api/jobs/bulk-status \
      -H 'content-type: application/json' \

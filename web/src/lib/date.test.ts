@@ -6,6 +6,10 @@ import {
 	defaultFollowupDate,
 	relTime,
 	formatOverdue,
+	parseApiDate,
+	calendarDay,
+	fmtCalendarDate,
+	localToday,
 	DAY_MS
 } from './date';
 
@@ -75,5 +79,43 @@ describe('formatOverdue', () => {
 	});
 	it('renders a day count otherwise', () => {
 		expect(formatOverdue(5)).toBe('5d overdue');
+	});
+});
+
+describe('parseApiDate', () => {
+	it('reads an offset-less API timestamp as UTC, not local time', () => {
+		expect(parseApiDate('2026-12-10T00:00:00').toISOString()).toBe('2026-12-10T00:00:00.000Z');
+		expect(parseApiDate('2026-12-10T08:30:00.123456').getTime()).toBe(
+			Date.UTC(2026, 11, 10, 8, 30, 0, 123)
+		);
+	});
+	it('keeps an explicit offset', () => {
+		expect(parseApiDate('2026-12-10T00:00:00Z').toISOString()).toBe('2026-12-10T00:00:00.000Z');
+		expect(parseApiDate('2026-12-10T02:00:00+02:00').toISOString()).toBe(
+			'2026-12-10T00:00:00.000Z'
+		);
+	});
+	it('round-trips a stored follow-up date to the same yyyy-mm-dd', () => {
+		// The StatusTrackingCard prefill: whatever the local zone, re-saving must not
+		// move the date.
+		expect(parseApiDate('2026-12-10T00:00:00').toISOString().slice(0, 10)).toBe('2026-12-10');
+		expect(parseApiDate('2026-12-10').toISOString().slice(0, 10)).toBe('2026-12-10');
+	});
+});
+
+describe('calendar-date fields (follow-ups)', () => {
+	it('calendarDay is the stored UTC day, in any zone', () => {
+		expect(calendarDay('2026-12-17T00:00:00')).toBe('2026-12-17');
+		expect(calendarDay('2026-12-17T00:00:00Z')).toBe('2026-12-17');
+	});
+	it('fmtCalendarDate renders the stored day, not the local one', () => {
+		const expected = new Date(Date.UTC(2026, 11, 17)).toLocaleDateString(undefined, {
+			timeZone: 'UTC'
+		});
+		expect(fmtCalendarDate('2026-12-17T00:00:00')).toBe(expected);
+		expect(fmtCalendarDate(null)).toBe('—');
+	});
+	it('localToday uses local date parts', () => {
+		expect(localToday(new Date(2026, 0, 5, 23, 59).getTime())).toBe('2026-01-05');
 	});
 });

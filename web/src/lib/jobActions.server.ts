@@ -5,13 +5,15 @@
 // duplicated verbatim, so it lives here and each route spreads in one variant.
 import { api, APPLICATION_STATUSES, errorReason, type ApplicationStatus } from '$lib/api';
 import { serverApiBase } from '$lib/apiBase.server';
+import { failStatus, formId, positiveId } from '$lib/forms.server';
 import { fail, type RequestEvent } from '@sveltejs/kit';
 
 /** Where a route locates the target job id. */
 export type JobIdSource = 'param' | 'field';
 
-function resolveId(source: JobIdSource, event: RequestEvent, form: FormData): number {
-	return source === 'param' ? Number(event.params.id) : Number(form.get('job_id'));
+/** The target job id, or null unless it's a positive integer. */
+function resolveId(source: JobIdSource, event: RequestEvent, form: FormData): number | null {
+	return source === 'param' ? positiveId(event.params.id) : formId(form, 'job_id');
 }
 
 /** Parse the optional `next_followup_at` field into an ISO string.
@@ -25,78 +27,60 @@ export function parseFollowup(raw: FormDataEntryValue | null): string | null | u
 	return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
 
+/** Wrap one job action: read the form, resolve the target id (400 when it's
+ *  invalid), run `fn`, and map an API failure to `fail()` with the API's own
+ *  status and reason. `fn` may return a `fail()` of its own for bad input. */
+function withJob<T>(
+	source: JobIdSource,
+	fn: (ctx: { event: RequestEvent; form: FormData; id: number }) => Promise<T>
+) {
+	return async (event: RequestEvent) => {
+		const form = await event.request.formData();
+		const id = resolveId(source, event, form);
+		if (id === null) return fail(400, { error: 'invalid id' });
+		try {
+			return await fn({ event, form, id });
+		} catch (e) {
+			return fail(failStatus(e), { error: errorReason(e) });
+		}
+	};
+}
+
 /** The five shared job actions, wired to read the id from `source`. Spread the
  *  result into a route's `actions` (alongside any route-only actions). */
 export function jobActions(source: JobIdSource) {
 	return {
-		setStatus: async (event: RequestEvent) => {
-			const form = await event.request.formData();
-			const id = resolveId(source, event, form);
-			if (!Number.isFinite(id)) return fail(400, { error: 'invalid id' });
+		setStatus: withJob(source, async ({ event, form, id }) => {
 			const status = String(form.get('status') ?? '') as ApplicationStatus;
 			if (!APPLICATION_STATUSES.includes(status)) return fail(400, { error: 'invalid status' });
 			const notes = (form.get('notes') as string | null) || undefined;
 			const next_followup_at = parseFollowup(form.get('next_followup_at'));
 			if (next_followup_at === null) return fail(400, { error: 'invalid follow-up date' });
-			try {
-				await api.setStatus(event.fetch, serverApiBase(), id, status, { notes, next_followup_at });
-				return { ok: true };
-			} catch (e) {
-				return fail(400, { error: errorReason(e) });
-			}
-		},
+			await api.setStatus(event.fetch, serverApiBase(), id, status, { notes, next_followup_at });
+			return { ok: true };
+		}),
 
-		setNotes: async (event: RequestEvent) => {
-			const form = await event.request.formData();
-			const id = resolveId(source, event, form);
-			if (!Number.isFinite(id)) return fail(400, { error: 'invalid id' });
-			const notes = String(form.get('notes') ?? '');
-			try {
-				await api.setNotes(event.fetch, serverApiBase(), id, notes);
-				return { ok: true };
-			} catch (e) {
-				return fail(400, { error: errorReason(e) });
-			}
-		},
+		setNotes: withJob(source, async ({ event, form, id }) => {
+			await api.setNotes(event.fetch, serverApiBase(), id, String(form.get('notes') ?? ''));
+			return { ok: true };
+		}),
 
-		setUnemployment: async (event: RequestEvent) => {
-			const form = await event.request.formData();
-			const id = resolveId(source, event, form);
-			if (!Number.isFinite(id)) return fail(400, { error: 'invalid id' });
-			const used = form.get('used') === 'true';
-			try {
-				await api.setUnemployment(event.fetch, serverApiBase(), id, used);
-				return { ok: true };
-			} catch (e) {
-				return fail(400, { error: errorReason(e) });
-			}
-		},
+		setUnemployment: withJob(source, async ({ event, form, id }) => {
+			await api.setUnemployment(event.fetch, serverApiBase(), id, form.get('used') === 'true');
+			return { ok: true };
+		}),
 
-		renderDraft: async (event: RequestEvent) => {
-			const form = await event.request.formData();
-			const id = resolveId(source, event, form);
-			if (!Number.isFinite(id)) return fail(400, { error: 'invalid id' });
-			try {
-				await api.renderDraft(event.fetch, serverApiBase(), id);
-				return { ok: true };
-			} catch (e) {
-				return fail(400, { error: errorReason(e) });
-			}
-		},
+		renderDraft: withJob(source, async ({ event, id }) => {
+			await api.renderDraft(event.fetch, serverApiBase(), id);
+			return { ok: true };
+		}),
 
 		// Start a background tailored-draft run (draft -> render PDFs -> re-score).
 		// The mutation stays server-side; the client polls GET /api/ai/tasks/{id}.
-		generateDraft: async (event: RequestEvent) => {
-			const form = await event.request.formData();
-			const id = resolveId(source, event, form);
-			if (!Number.isFinite(id)) return fail(400, { error: 'invalid id' });
-			try {
-				const { task_id } = await api.startDraft(event.fetch, serverApiBase(), id);
-				return { ok: true, task_id, kind: 'draft' as const };
-			} catch (e) {
-				// 409 when no provider selected / no active resume.
-				return fail(409, { error: errorReason(e) });
-			}
-		}
+		// The API answers 409 when no provider is selected / no active resume.
+		generateDraft: withJob(source, async ({ event, id }) => {
+			const { task_id } = await api.startDraft(event.fetch, serverApiBase(), id);
+			return { ok: true, task_id, kind: 'draft' as const };
+		})
 	};
 }

@@ -4,7 +4,13 @@
 	import { enhance } from '$app/forms';
 	import { afterNavigate, goto, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
-	import type { ApplicationStatus, Job, StatusFacet } from '$lib/api';
+	import {
+		APPLICATION_STATUSES,
+		statusLabel,
+		type ApplicationStatus,
+		type Job,
+		type StatusFacet
+	} from '$lib/api';
 	import { createTaskRunner } from '$lib/taskRunner.svelte';
 	import { defaultFollowupDate } from '$lib/date';
 	import { draftCart } from '$lib/draftCart.svelte';
@@ -43,29 +49,15 @@
 		{ key: 'hard', label: 'hard' }
 	];
 
+	// Derived from the status list in api.ts so a new status shows up here too.
+	// "none" (no application row) leads, labelled "unset".
 	const STATUS_FILTERS: { key: StatusFacet; label: string }[] = [
 		{ key: 'none', label: 'unset' },
-		{ key: 'new', label: 'new' },
-		{ key: 'interested', label: 'interested' },
-		{ key: 'drafted', label: 'drafted' },
-		{ key: 'applied', label: 'applied' },
-		{ key: 'screening', label: 'screening' },
-		{ key: 'interviewing', label: 'interviewing' },
-		{ key: 'rejected', label: 'rejected' },
-		{ key: 'no_response', label: 'no response' },
-		{ key: 'archived', label: 'archived' }
+		...APPLICATION_STATUSES.map((key) => ({ key, label: statusLabel(key) }))
 	];
 
-	const BULK_STATUSES: ApplicationStatus[] = [
-		'interested',
-		'drafted',
-		'applied',
-		'screening',
-		'interviewing',
-		'rejected',
-		'no_response',
-		'archived'
-	];
+	// Every status but the default "new" is a bulk target.
+	const BULK_STATUSES: ApplicationStatus[] = APPLICATION_STATUSES.filter((s) => s !== 'new');
 
 	let sortBy = $state<SortKey>('score-desc');
 	let activeEases = $state<Set<Ease>>(new Set());
@@ -712,7 +704,7 @@
 		<label class="action-status">
 			Status
 			<select class="mini-input" name="status" bind:value={bulkStatus}>
-				{#each BULK_STATUSES as s (s)}<option value={s}>{s}</option>{/each}
+				{#each BULK_STATUSES as s (s)}<option value={s}>{statusLabel(s)}</option>{/each}
 			</select>
 		</label>
 		{#if bulkStatus === 'applied'}

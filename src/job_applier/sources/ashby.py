@@ -3,8 +3,10 @@
 Public per-company endpoint:
     https://api.ashbyhq.com/posting-api/job-board/{slug}?includeCompensation=true
 
-No auth. Returns JSON with a ``jobs`` array. Slugs are case-sensitive — Ashby
-boards live under e.g. ``Notion``, ``Linear``, ``Vercel`` (not lowercased).
+No auth. Returns JSON with a ``jobs`` array. The API accepts a slug in any
+casing, but slugs keep their branded spelling (``Notion``, ``Linear``,
+``Vercel``) because this adapter shows the slug as the employer name in the
+queue (see ``CASE_PRESERVING_SOURCES`` in ``refresh.py``).
 """
 
 from __future__ import annotations

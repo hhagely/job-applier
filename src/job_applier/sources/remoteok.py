@@ -14,11 +14,10 @@ from __future__ import annotations
 import html
 import logging
 from collections.abc import Iterable
-from datetime import datetime, timezone
 
 import httpx
 
-from job_applier.sources.base import RawJob
+from job_applier.sources.base import RawJob, parse_epoch, parse_iso_date
 
 log = logging.getLogger(__name__)
 
@@ -73,23 +72,8 @@ def _normalize(item: dict) -> Iterable[RawJob]:
         location=location,
         remote=True,  # RemoteOK is remote-only by definition
         employment_type=None,
-        posted_at=_parse_date(item.get("date") or item.get("epoch")),
+        posted_at=parse_iso_date(item.get("date")) or parse_epoch(item.get("epoch")),
         tags=tags,
         raw=item,
     )
 
-
-def _parse_date(value) -> datetime | None:
-    if value is None:
-        return None
-    if isinstance(value, (int, float)):
-        try:
-            return datetime.fromtimestamp(float(value), tz=timezone.utc)
-        except (ValueError, OSError):
-            return None
-    if isinstance(value, str):
-        try:
-            return datetime.fromisoformat(value.replace("Z", "+00:00"))
-        except ValueError:
-            return None
-    return None

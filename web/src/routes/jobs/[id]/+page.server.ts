@@ -1,5 +1,6 @@
 import { api, errorReason } from '$lib/api';
 import { serverApiBase } from '$lib/apiBase.server';
+import { positiveId } from '$lib/forms.server';
 import { jobActions } from '$lib/jobActions.server';
 import { error } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
@@ -17,8 +18,8 @@ function loadStatus(e: unknown): number {
 }
 
 export const load: PageServerLoad = async ({ params, fetch }) => {
-	const id = Number(params.id);
-	if (!Number.isFinite(id)) throw error(400, 'invalid id');
+	const id = positiveId(params.id);
+	if (id === null) throw error(400, 'invalid id');
 	try {
 		const [job, draft, scoreHistory] = await Promise.all([
 			api.getJob(fetch, serverApiBase(), id),

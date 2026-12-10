@@ -1,11 +1,27 @@
 // Form-field parsing and failure mapping shared by the routes' form actions.
 import { ApiError } from '$lib/api';
 
-/** A row id from a form field: a positive integer, or null for anything else
- * (missing, blank, non-numeric, fractional, zero or negative). */
-export function formId(form: FormData, name = 'id'): number | null {
-	const id = Number(form.get(name));
+/** A row id: a positive integer, or null for anything else (missing, blank,
+ * non-numeric, fractional, zero or negative). The one id rule every form action
+ * and route param goes through. */
+export function positiveId(raw: unknown): number | null {
+	if (raw === null || raw === undefined || raw === '') return null;
+	const id = Number(raw);
 	return Number.isInteger(id) && id > 0 ? id : null;
+}
+
+/** A row id from a form field (see {@link positiveId}). */
+export function formId(form: FormData, name = 'id'): number | null {
+	return positiveId(form.get(name));
+}
+
+/** Every row id in a repeated form field (`ids` by default), keeping only the
+ * ones {@link formId} would accept: positive integers. Order is preserved. */
+export function formIds(form: FormData, name = 'ids'): number[] {
+	return form
+		.getAll(name)
+		.map(positiveId)
+		.filter((n): n is number => n !== null);
 }
 
 /** The HTTP status a form action's `fail()` should carry for a failed API call:

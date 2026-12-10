@@ -222,6 +222,19 @@ def test_a_profile_with_a_running_task_is_not_deleted(setup):
     assert c.delete(f"/api/search-profiles/{b}").status_code == 204
 
 
+def test_a_running_match_task_does_not_block_deleting_its_profile(setup):
+    """A re-match only writes verdict links, which the delete removes anyway, so
+    it's the one task kind the guard ignores; otherwise every criteria edit
+    would briefly make the profile undeletable."""
+    c, _, _a, b, _job = setup
+    state = tasks.TaskState(id="matching", kind=tasks.MATCH, total=1, profile_id=b)
+    tasks._tasks[state.id] = state
+    try:
+        assert c.delete(f"/api/search-profiles/{b}").status_code == 204
+    finally:
+        del tasks._tasks[state.id]
+
+
 def test_a_failed_delete_puts_the_profiles_drafts_back(setup, monkeypatch):
     c, engine, a, b, job = setup
     monkeypatch.setattr(pdf, "render_to_pdf", lambda _url: b"%PDF fake")

@@ -13,11 +13,11 @@ from pydantic import BaseModel, Field
 
 from job_applier import profiles, services
 from job_applier.ai import prompt_safety, providers
-from job_applier.ai.templates import load_template, render_job_prompt
+from job_applier.ai.templates import fill, load_template, render_job_prompt
 from job_applier.config import settings
 from job_applier.contracts import html_to_text
 from job_applier.countries import COUNTRY_BY_CODE, US_MARKET, Market
-from job_applier.models.db import ApplicationStatus, JobPosting, Session, engine
+from job_applier.models.db import JobPosting, Session, engine
 
 # Below this score a job is auto-archived after scoring (60 itself survives).
 ARCHIVE_BELOW = 60
@@ -138,13 +138,15 @@ def _job_block(job: JobPosting, nonce: str) -> str:
     (with the shared per-call nonce and its markers scrubbed from the JD text) so a
     long/messy or hostile description can't bleed into the next job or be read as
     instructions."""
-    company = job.company.name if job.company else "Unknown"
+    company = prompt_safety.clean_field(job.company.name if job.company else "", nonce)
+    title = prompt_safety.clean_field(job.title or "", nonce)
+    location = prompt_safety.clean_field(job.location or "", nonce)
     description = prompt_safety.clean_untrusted(html_to_text(job.description or ""), nonce)
     return (
         f"=== JOB id={job.id} nonce={nonce} ===\n"
-        f"Title: {job.title or ''}\n"
-        f"Company: {company}\n"
-        f"Location: {job.location or 'Not specified'}\n"
+        f"Title: {title}\n"
+        f"Company: {company or 'Unknown'}\n"
+        f"Location: {location or 'Not specified'}\n"
         "Description:\n"
         "<<<\n"
         f"{description}\n"
@@ -166,13 +168,15 @@ def build_batch_score_prompt(
     ends only at the END line carrying it, so no job's description can forge a close."""
     nonce = prompt_safety.new_nonce()
     jobs_block = "\n\n".join(_job_block(j, nonce) for j in jobs)
-    return (
-        load_template("score_batch.md")
-        .replace("{{RESUME_TEXT}}", resume_text.strip())
-        .replace("{{NONCE}}", nonce)
-        .replace("{{STATE_RULE}}", _state_rule_clause(home_state))
-        .replace("{{WHERE_RULE}}", _where_rule_clause(markets))
-        .replace("{{JOBS_BLOCK}}", jobs_block)
+    return fill(
+        load_template("score_batch.md"),
+        {
+            "RESUME_TEXT": resume_text.strip(),
+            "NONCE": nonce,
+            "STATE_RULE": _state_rule_clause(home_state),
+            "WHERE_RULE": _where_rule_clause(markets),
+            "JOBS_BLOCK": jobs_block,
+        },
     )
 
 
@@ -265,13 +269,9 @@ class JobScoreOutcome:
 
 
 def _is_untriaged(job: JobPosting) -> bool:
-    """True when the user hasn't explicitly triaged this job, so auto-archiving a
-    low score won't clobber a manually-set status (``applied``, ``interviewing``,
-    ...). A missing application row or the default ``new`` status both count as
-    untriaged; anything else means the user has acted on the job and we leave it be.
-    """
-    app = job.application
-    return app is None or app.status == ApplicationStatus.new
+    """Whether auto-archiving this job's low score is allowed (see
+    ``services.is_untriaged``)."""
+    return services.is_untriaged(job.application)
 
 
 def _run_and_parse(provider: str, prompt: str, model: Optional[str]) -> ScoredPayload:
@@ -386,8 +386,7 @@ def _abort_on_usage_limit(
     the queue. Individual scores need no such care — ``upsert_score`` commits per
     job, so everything already scored is durable.
     """
-    if low_scorers:
-        services.bulk_set_status(session, low_scorers, ApplicationStatus.archived)
+    services.archive_if_untriaged(session, low_scorers)
     raise ScoringAborted(_provider_failure_hint(provider, model, exc)) from exc
 
 
@@ -532,6 +531,10 @@ def score_pending(
                 _record(job, None, str(exc))
                 _abort_on_usage_limit(session, low_scorers, provider, model, exc)
             except Exception as exc:  # noqa: BLE001 - one job's failure can't kill the run
+                # A failed commit (e.g. "database is locked") leaves the shared
+                # Session inactive; without a rollback every later job would fail
+                # with PendingRollbackError and the final archive would too.
+                session.rollback()
                 _record(job, None, str(exc))
                 # Only provider-level errors trip the breaker, and only while the
                 # run has scored nothing: one malformed JD late in a healthy run
@@ -545,8 +548,7 @@ def score_pending(
                         _provider_failure_hint(provider, model, exc)
                     ) from exc
 
-    if low_scorers:
-        services.bulk_set_status(session, low_scorers, ApplicationStatus.archived)
+    services.archive_if_untriaged(session, low_scorers)
     return outcomes
 
 

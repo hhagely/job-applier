@@ -14,7 +14,7 @@
 		type ApplicationStatus,
 		type OtherProfileStatus
 	} from '$lib/api';
-	import { fmtDate, defaultFollowupDate } from '$lib/date';
+	import { fmtDate, defaultFollowupDate, calendarDay, fmtCalendarDate } from '$lib/date';
 	import { toast } from '$lib/toast.svelte';
 	import type { ActionResult } from '@sveltejs/kit';
 
@@ -47,7 +47,7 @@
 		pendingStatus = application?.status ?? 'new';
 		const existing = application?.next_followup_at;
 		followupInput = existing
-			? new Date(existing).toISOString().slice(0, 10)
+			? calendarDay(existing)
 			: defaultFollowupDate();
 	});
 
@@ -101,7 +101,7 @@
 </form>
 {#if application?.next_followup_at}
 	<p class="muted small" style="margin-top:8px">
-		Next follow-up: {fmtDate(application.next_followup_at)}
+		Next follow-up: {fmtCalendarDate(application.next_followup_at)}
 		{#if application.last_contact_at}· last contact {fmtDate(application.last_contact_at)}{/if}
 		{#if application.outcome}· outcome: <strong>{application.outcome}</strong>{/if}
 	</p>

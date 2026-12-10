@@ -192,7 +192,7 @@
 		border: 1px solid var(--border);
 		border-radius: 10px;
 		background: var(--surface);
-		box-shadow: 0 10px 30px rgb(0 0 0 / 0.18);
+		box-shadow: var(--shadow);
 	}
 	.pm-label {
 		padding: 4px 8px 6px;

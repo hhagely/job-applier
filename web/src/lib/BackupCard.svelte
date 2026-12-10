@@ -13,6 +13,7 @@
 		type BackupState
 	} from '$lib/api';
 	import ConfirmDialog from '$lib/ConfirmDialog.svelte';
+	import { parseApiDate } from '$lib/date';
 	import { desktop, type DesktopBridge } from '$lib/desktop';
 
 	let {
@@ -73,7 +74,7 @@
 
 	function when(iso: string | null): string {
 		if (!iso) return 'Unknown date';
-		const d = new Date(iso);
+		const d = parseApiDate(iso);
 		return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
 	}
 

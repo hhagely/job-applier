@@ -18,14 +18,12 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Iterable
-from datetime import datetime
-from email.utils import parsedate_to_datetime
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
 import httpx
 
-from job_applier.sources.base import RawJob
+from job_applier.sources.base import RawJob, parse_rfc822_date
 
 log = logging.getLogger(__name__)
 
@@ -177,7 +175,7 @@ def _normalize(item: ET.Element) -> RawJob | None:
 
     region = _text(item, "region")
     category = _text(item, "category")
-    pub_date = _parse_rfc822(_text(item, "pubDate"))
+    pub_date = parse_rfc822_date(_text(item, "pubDate"))
 
     return RawJob(
         source="weworkremotely",
@@ -200,11 +198,3 @@ def _normalize(item: ET.Element) -> RawJob | None:
         },
     )
 
-
-def _parse_rfc822(value: str) -> datetime | None:
-    if not value:
-        return None
-    try:
-        return parsedate_to_datetime(value)
-    except (TypeError, ValueError):
-        return None

@@ -7,6 +7,8 @@ search profile's resume.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, PlainTextResponse
 from sqlmodel import Session, select
@@ -63,20 +65,29 @@ async def upload_resume(
     if not text.strip():
         raise HTTPException(422, "no text extracted — is the PDF image-only?")
 
-    pdf_path = resume_io.save_pdf(pdf_bytes, file.filename)
+    try:
+        pdf_path = resume_io.save_pdf(pdf_bytes, file.filename)
+    except OSError as e:
+        raise HTTPException(507, f"could not save the PDF: {e.strerror or e}") from e
 
-    resume = Resume(
-        original_filename=file.filename,
-        pdf_path=str(pdf_path),
-        extracted_text=text,
-        page_count=page_count,
-    )
-    session.add(resume)
-    session.flush()
-    # Demotes the previously-active resume (history is preserved).
-    profiles.set_active_resume(session, resume.id)
-    profiles.adopt_uploaded_resume(session, resume.id)
-    session.commit()
+    try:
+        resume = Resume(
+            original_filename=file.filename,
+            pdf_path=str(pdf_path),
+            extracted_text=text,
+            page_count=page_count,
+        )
+        session.add(resume)
+        session.flush()
+        # Demotes the previously-active resume (history is preserved).
+        profiles.set_active_resume(session, resume.id)
+        profiles.adopt_uploaded_resume(session, resume.id)
+        session.commit()
+    except Exception:
+        # No row points at the file we just wrote; don't leave it orphaned.
+        session.rollback()
+        Path(pdf_path).unlink(missing_ok=True)
+        raise
     session.refresh(resume)
     return _resume_out(resume)
 
@@ -117,6 +128,10 @@ def get_current_resume(session: Session = Depends(get_session)) -> ResumeOut:
 @router.get("/api/resume/current/pdf")
 def download_current_resume(session: Session = Depends(get_session)) -> FileResponse:
     r = _active_resume(session)
+    # A missing file (moved data dir, hand-deleted PDF) is a 404 like the draft
+    # downloads, not an opaque 500 from FileResponse.
+    if not r.pdf_path or not Path(r.pdf_path).is_file():
+        raise HTTPException(404, "the resume PDF file is missing; upload it again")
     return FileResponse(
         r.pdf_path,
         media_type="application/pdf",

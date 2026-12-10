@@ -1,8 +1,8 @@
 """Legacy-DB migration coverage for the hand-rolled ``_ensure_*`` helpers.
 
 The project deliberately uses no alembic: schema changes are idempotent
-``ALTER TABLE ... ADD COLUMN`` helpers in ``models/db.py`` run on every startup
-from ``create_db_and_tables()``. These tests build a pre-migration DB (tables
+``ALTER TABLE ... ADD COLUMN`` helpers in ``models/migrations.py``, run on every
+startup by ``migrations.run()`` from ``create_db_and_tables()``. These tests build a pre-migration DB (tables
 missing the newer columns), run the startup path, and assert the columns +
 indexes get added — the exact regression the strategy is most exposed to
 ("added a field, forgot the helper").
@@ -16,6 +16,7 @@ is a legacy table the moment it ships, so it belongs here from the start.
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 
@@ -28,9 +29,9 @@ from job_applier.models import migrations
 # matchscore predates resume_id; both score tables predate score_kind
 # (matchscorehistory shipped with resume_id); searchprofile predates
 # home_state and the multi-profile name/is_active/resume_id; sourceslug predates added_by_user/label; application predates
-# the followup and unemployment columns. company / resume / appsetting /
-# blacklistedcompany have never needed a helper and so appear at their
-# shipped shape — they're here so that the first column added to any of them
+# the followup and unemployment columns. company and appsetting have never
+# needed a helper, and blacklistedcompany / resume appear before their
+# profile-ownership rebuilds, so all four sit at their shipped shape — they're here so that the first column added to any of them
 # without a helper trips the parity guard below.
 #
 # create_all() is a no-op for tables that already exist, so this whole script
@@ -815,3 +816,77 @@ def test_migration_backfills_salaries_and_adds_min_salary(tmp_path, monkeypatch)
         # Unreadable raw doesn't stop startup; the description still has it.
         (4, 70000, 80000, "USD", "year"),
     ]
+
+
+def test_migration_backfills_countries_from_raw(tmp_path, monkeypatch):
+    # The one-time countries backfill reads each stored raw through the source's
+    # extractor. Unreadable raw, pruned raw, and a source that sends no country
+    # all stay null instead of stopping startup.
+    db_path, _ = _run_startup_with(
+        tmp_path,
+        monkeypatch,
+        """
+        INSERT INTO jobposting (id, source, source_id, url, title, raw) VALUES
+            (1, 'lever', 'a', 'u1', 't', '{"country": "DE"}'),
+            (2, 'jibe', 'b', 'u2', 't',
+             '{"country_code": "US", "additional_locations": [{"country_code": "CA"}]}'),
+            (3, 'lever', 'c', 'u3', 't', 'not json'),
+            (4, 'lever', 'd', 'u4', 't', NULL),
+            (5, 'greenhouse', 'e', 'u5', 't', '{"location": {"name": "Berlin"}}');
+        """,
+    )
+
+    def _countries():
+        conn = sqlite3.connect(db_path)
+        try:
+            return dict(conn.execute("SELECT id, countries FROM jobposting ORDER BY id"))
+        finally:
+            conn.close()
+
+    before = _countries()
+    assert before[1] == '["DE"]'
+    assert before[2] is not None and set(json.loads(before[2])) == {"US", "CA"}
+    assert before[3] is None and before[4] is None and before[5] is None
+
+    migrations.run()  # gated on the column: a second startup changes nothing
+    assert _countries() == before
+
+
+def test_stated_workplace_fixup_unflags_only_stated_hybrid_or_onsite(tmp_path, monkeypatch):
+    # Only Ashby/Lever rows whose raw states hybrid/onsite (any casing) lose the
+    # remote flag; other sources, remote-stated rows, and unreadable or pruned raw
+    # are left alone.
+    db_path, _ = _run_startup_with(
+        tmp_path,
+        monkeypatch,
+        """
+        INSERT INTO jobposting (id, source, source_id, url, title, remote, raw) VALUES
+            (1, 'ashby', 'a', 'u1', 't', 1, '{"workplaceType": "Hybrid"}'),
+            (2, 'lever', 'b', 'u2', 't', 1, '{"workplaceType": "onsite"}'),
+            (3, 'ashby', 'c', 'u3', 't', 1, '{"workplaceType": "Remote"}'),
+            (4, 'greenhouse', 'd', 'u4', 't', 1, '{"workplaceType": "hybrid"}'),
+            (5, 'lever', 'e', 'u5', 't', 1, 'not json'),
+            (6, 'ashby', 'f', 'u6', 't', 1, NULL);
+        """,
+    )
+
+    def _remote():
+        conn = sqlite3.connect(db_path)
+        try:
+            return dict(conn.execute("SELECT id, remote FROM jobposting ORDER BY id"))
+        finally:
+            conn.close()
+
+    assert _remote() == {1: 0, 2: 0, 3: 1, 4: 1, 5: 1, 6: 1}
+
+    # Runs once: a row written after the fix-up (as no adapter does any more) is
+    # left alone on the next startup, which skips the scan entirely.
+    conn = sqlite3.connect(db_path)
+    conn.execute(
+        "INSERT INTO jobposting (id, source, source_id, url, title, remote, raw) "
+        "VALUES (7, 'ashby', 'g', 'u7', 't', 1, '{\"workplaceType\": \"Hybrid\"}')"
+    )
+    conn.commit()
+    conn.close()
+    migrations.run()
+    assert _remote()[7] == 1

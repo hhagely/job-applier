@@ -16,7 +16,7 @@ from sqlmodel import Session, select
 from job_applier import ingest
 from job_applier.ai import tasks as ai_tasks
 from job_applier.api.schemas import CompanyCoverageOut, StartTaskOut
-from job_applier.contracts import parse_iso_date
+from job_applier.contracts import COMPANY_CHECKED_KEY, parse_iso_date
 from job_applier.models.db import SourceSlug, engine, get_session, get_setting, set_setting
 from job_applier.sources import refresh as refresh_mod
 from job_applier.sources.refresh import board_is_searched, refresh_slugs, searched_countries
@@ -55,14 +55,10 @@ def start_ingest() -> StartTaskOut:
     # Not pinned to a profile: a scrape stores postings for everyone and matches
     # every profile (each with its own pinned session), and a pin would point
     # run_ingest's profile bootstrap at a profile deleted while this queued.
-    task_id = ai_tasks.start_task("ingest", total, _run_ingest_task)
+    task_id = ai_tasks.start_task(ai_tasks.INGEST, total, _run_ingest_task)
     return StartTaskOut(task_id=task_id)
 
 
-# When the company-board discovery pass last ran. Stored as a setting rather than
-# derived from SourceSlug.updated_at because a run that finds nothing new still
-# counts as "we checked" — and that distinction is the whole point of showing it.
-COMPANY_CHECKED_KEY = "companies_last_checked_at"
 
 
 @router.get("/api/company-coverage", response_model=CompanyCoverageOut)
@@ -129,7 +125,7 @@ def start_company_refresh(reverify: bool = False) -> StartTaskOut:
     """Kick off a background pass that finds company job boards not yet watched
     (and, with ``reverify``, disables ones that no longer respond). Poll
     GET /api/ai/tasks/{id} for progress. Needs no AI provider — just network."""
-    running = ai_tasks.active_task("refresh_companies")
+    running = ai_tasks.active_task(ai_tasks.REFRESH_COMPANIES)
     if running is not None:
         # Already in flight — hand back the live task instead of queueing a second
         # pass over the same feed.
@@ -138,7 +134,7 @@ def start_company_refresh(reverify: bool = False) -> StartTaskOut:
         refresh_mod.REFRESH_STEPS_REVERIFY if reverify else refresh_mod.REFRESH_STEPS
     )
     task_id = ai_tasks.start_task(
-        "refresh_companies",
+        ai_tasks.REFRESH_COMPANIES,
         total,
         lambda state: _run_refresh_companies_task(state, reverify),
     )

@@ -513,7 +513,7 @@ def test_draft_batch_worker_drafts_each_and_tolerates_failure(monkeypatch):
 
     drafted: list[int] = []
 
-    def _fake_generate(session, provider, job, *, model=None, progress_cb=None):
+    def _fake_generate(session, provider, job, *, model=None, progress_cb=None, print_base=None):
         drafted.append(job.id)
         if job.title == "Job Two":
             raise RuntimeError("boom")
@@ -534,3 +534,119 @@ def test_suggest_endpoint_requires_provider(client):
     with Session(e) as s:
         _seed_resume(s)
     assert c.post("/api/ai/suggest-roles", json={}).status_code == 409
+
+
+# ---- in-app drafts print through the loopback print endpoint --------------
+
+
+def test_ai_draft_endpoints_hand_the_worker_the_backend_base(client, monkeypatch):
+    """Draft tasks print via the backend's own print.html URL: the packaged app's
+    print service refuses anything else (a temp file: URL included)."""
+    from job_applier.api import ai as ai_mod
+
+    c, e = client
+    with Session(e) as s:
+        set_setting(s, "ai_provider", "claude")
+        _seed_resume(s)
+        jid = _seed_job(s).id
+
+    started: list = []
+    fake = lambda kind, total, fn, ref=None, profile_id=None: started.append(fn) or "t-1"  # noqa: E731
+    monkeypatch.setattr(ai_tasks, "start_task", fake)
+    monkeypatch.setattr(ai_mod.tasks, "start_task", fake)
+    assert c.post(f"/api/jobs/{jid}/ai/draft", json={}).status_code == 200
+    assert c.post("/api/ai/draft-batch", json={"job_ids": [jid]}).status_code == 200
+    assert [fn.keywords["print_base"] for fn in started] == ["http://testserver/"] * 2
+
+
+def _desktop_print_path_re():
+    """The print-URL path regex desktop/util.js enforces, read from its source so
+    this test fails if the backend's URL and the desktop guard ever disagree."""
+    import re
+    from pathlib import Path
+
+    src = (Path(__file__).resolve().parents[1] / "desktop/util.js").read_text(encoding="utf-8")
+    m = re.search(r"const PRINT_PATH = /(.+)/;", src)
+    assert m, "PRINT_PATH not found in desktop/util.js"
+    return re.compile(m.group(1).replace("\\/", "/"))
+
+
+def test_generate_draft_with_a_base_prints_the_endpoint_the_desktop_guard_accepts(
+    tmp_path, monkeypatch
+):
+    from urllib.parse import urlsplit
+
+    monkeypatch.setattr(settings, "applications_dir", tmp_path)
+    monkeypatch.setattr(providers, "run", _route_provider(DRAFT_ENVELOPE))
+    printed: list[str] = []
+    monkeypatch.setattr(pdf, "render_to_pdf", lambda url: printed.append(url) or b"%PDF fake")
+
+    def _no_temp_file(html):
+        raise AssertionError("an in-app draft must not print from a temp file")
+
+    monkeypatch.setattr(drafting, "_render_html_to_pdf", _no_temp_file)
+    e = _engine()
+    with Session(e) as s:
+        _seed_resume(s)
+        job = _seed_job(s)
+        drafting.generate_draft(s, "claude", job, print_base="http://127.0.0.1:5000/")
+        pid = session_profile_id(s)
+        assert drafts_mod.pdf_path(job.id, "resume", profile_id=pid).exists()
+
+    assert len(printed) == 2
+    guard = _desktop_print_path_re()
+    for url in printed:
+        parts = urlsplit(url)
+        assert (parts.scheme, parts.hostname) == ("http", "127.0.0.1")
+        assert guard.fullmatch(parts.path), url
+        assert parts.query == f"profile_id={pid}"
+
+
+def _dirty_then_raise(session):
+    """Leave ``session`` needing a rollback (a failed flush), then raise: what a
+    lost "database is locked" commit looks like to the caller."""
+    session.add(JobPosting(source="test", source_id="x", url="u", title=None))
+    session.flush()
+
+
+def test_failed_tailored_rescore_keeps_the_draft_and_the_session(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "applications_dir", tmp_path)
+    monkeypatch.setattr(providers, "run", _route_provider(DRAFT_ENVELOPE))
+    monkeypatch.setattr(drafting, "_render_html_to_pdf", lambda html: b"%PDF fake")
+
+    def _broken_score(session, *a, **k):
+        _dirty_then_raise(session)
+
+    monkeypatch.setattr(drafting.scoring, "score_one", _broken_score)
+    e = _engine()
+    with Session(e) as s:
+        _seed_resume(s)
+        job = _seed_job(s)
+        result = drafting.generate_draft(s, "claude", job)
+        assert result.tailored_score is None
+        pid = session_profile_id(s)
+        assert drafts_mod.read_markdown(job.id, "resume", profile_id=pid)
+        # The session is still usable (the batch worker reuses it for the next job).
+        assert s.exec(select(JobPosting)).first() is not None
+
+
+def test_draft_batch_keeps_going_after_a_job_leaves_the_session_dirty(monkeypatch):
+    from job_applier.ai import scoring, tasks
+    from job_applier.api import ai as ai_endpoints
+
+    e = _engine()
+    with Session(e) as s:
+        _seed_resume(s)
+        ids = [_seed_job(s, title="Job One").id, _seed_job(s, title="Job Two").id]
+    monkeypatch.setattr(scoring, "open_session", lambda: Session(e))
+
+    def _fake_generate(session, provider, job, **k):
+        if job.title == "Job One":
+            _dirty_then_raise(session)
+
+    monkeypatch.setattr(drafting, "generate_draft", _fake_generate)
+    state = tasks.TaskState(id="t2", kind="draft_batch", total=2)
+    ai_endpoints._run_draft_batch(state, provider="claude", model=None, job_ids=ids)
+
+    assert len(state.errors) == 1
+    assert f"{ids[1]}  drafted  Job Two" in state.results

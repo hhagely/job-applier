@@ -60,3 +60,20 @@ def test_ai_tasks_still_serialize():
     finally:
         release.set()
         tasks.shutdown()
+
+
+def test_every_task_kind_has_a_frontend_label():
+    """KIND_LABELS in taskStream.svelte.ts keys on the backend's task kinds; a
+    kind without a label shows as a generic "Working" in the progress UI."""
+    import re
+    from pathlib import Path
+
+    from job_applier.ai import tasks
+
+    src = (
+        Path(__file__).resolve().parents[1] / "web/src/lib/taskStream.svelte.ts"
+    ).read_text(encoding="utf-8")
+    block = re.search(r"const KIND_LABELS[^=]*=\s*\{(.*?)\n\};", src, re.S)
+    assert block, "KIND_LABELS not found"
+    labelled = set(re.findall(r"^\s*(\w+):", block.group(1), re.M))
+    assert labelled == set(tasks.TASK_KINDS)

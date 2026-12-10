@@ -351,6 +351,35 @@ def apply_status_transition(
     app_row.updated_at = now
 
 
+def is_untriaged(app: Optional[Application]) -> bool:
+    """True when the user hasn't triaged a job: no Application row, or the
+    default ``new`` status. The one definition behind every automatic archive
+    (low scores, duplicates), so none of them can overwrite a status the user
+    set by hand (``interested``, ``applied``, ``interviewing``, ...)."""
+    return app is None or app.status == ApplicationStatus.new
+
+
+def archive_if_untriaged(session: Session, job_ids: list[int]) -> list[int]:
+    """Archive the jobs in ``job_ids`` that are *still* untriaged; returns them.
+
+    For automatic archives decided earlier (a scoring run can last minutes):
+    the user may have triaged a job since, so every status is re-read from the
+    DB right before writing.
+    """
+    if not job_ids:
+        return []
+    # Drop cached Application rows so the check below sees the user's writes.
+    session.expire_all()
+    still_untriaged = [
+        job_id
+        for job_id in job_ids
+        if (job := session.get(JobPosting, job_id)) is not None and is_untriaged(job.application)
+    ]
+    if still_untriaged:
+        bulk_set_status(session, still_untriaged, ApplicationStatus.archived)
+    return still_untriaged
+
+
 def bulk_set_status(
     session: Session,
     job_ids: list[int],

@@ -25,10 +25,13 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from collections.abc import Sequence
 from typing import Literal
 
 from markdown_it import MarkdownIt
 from markdown_it.renderer import RendererHTML
+from markdown_it.token import Token
+from markdown_it.utils import EnvType, OptionsDict
 
 from job_applier.config import settings
 
@@ -85,10 +88,14 @@ class _NoAnchorRenderer(RendererHTML):
     print time, and ``pdf.py``'s route guard blocks every subresource anyway.
     """
 
-    def link_open(self, tokens, idx, options, env) -> str:
+    def link_open(
+        self, tokens: Sequence[Token], idx: int, options: OptionsDict, env: EnvType
+    ) -> str:
         return ""
 
-    def link_close(self, tokens, idx, options, env) -> str:
+    def link_close(
+        self, tokens: Sequence[Token], idx: int, options: OptionsDict, env: EnvType
+    ) -> str:
         return ""
 
 
@@ -199,6 +206,17 @@ def move_legacy_draft_dirs(profile_id: int) -> int:
             continue
         moved += 1
     return moved
+
+
+def print_url(base: str, job_id: int, kind: DraftKind, profile_id: int) -> str:
+    """Absolute URL of a draft's print-HTML endpoint on the backend at ``base``.
+
+    The one URL shape every PDF print goes through, and the only kind the
+    packaged app's print service accepts (``isPrintableUrl`` in desktop/util.js).
+    Carries the profile explicitly: the print request is a separate HTTP call and
+    must print the same profile's markdown even if the user switches meanwhile.
+    """
+    return f"{base.rstrip('/')}/api/jobs/{job_id}/draft/{kind}/print.html?profile_id={profile_id}"
 
 
 def render_print_html(md_text: str, kind: DraftKind) -> str:

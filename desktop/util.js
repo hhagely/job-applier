@@ -105,8 +105,35 @@ function waitForHealth(base, timeoutMs = 30000) {
 	});
 }
 
+// The PDF print service (pdf.js) loads whatever URL it's handed, so it only
+// accepts the backend's own draft print pages: plain http on the loopback host,
+// path /api/jobs/<id>/draft/<kind>/print.html. Anything else (another host, a
+// file: URL, some other local page) is refused before a window is opened.
+const PRINT_PATH = /^\/api\/jobs\/\d+\/draft\/[a-z_]+\/print\.html$/;
+
+function isPrintableUrl(raw) {
+	let url;
+	try {
+		url = new URL(raw);
+	} catch {
+		return false;
+	}
+	return url.protocol === 'http:' && url.hostname === LOOPBACK_HOST && PRINT_PATH.test(url.pathname);
+}
+
+// Whether a request to the print service should be served: a POST of JSON to the
+// secret path. The unguessable path keeps out any other local process or page;
+// requiring application/json means a browser page can't send it as a "simple"
+// cross-origin request (that needs a preflight, which the service never answers).
+function isPrintRequest(req, secretPath) {
+	const type = String(req.headers?.['content-type'] ?? '').split(';')[0].trim().toLowerCase();
+	return req.method === 'POST' && req.url === secretPath && type === 'application/json';
+}
+
 module.exports = {
 	freePort,
+	isPrintableUrl,
+	isPrintRequest,
 	listenLoopback,
 	LOOPBACK_HOST,
 	loopbackUrl,

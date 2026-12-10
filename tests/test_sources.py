@@ -9,6 +9,7 @@ list/detail fetch dance.
 from __future__ import annotations
 
 import threading
+from datetime import datetime, timezone
 from xml.etree import ElementTree as ET
 
 import httpx
@@ -83,8 +84,40 @@ class TestSharedHelpers:
 
 class TestSharedDateParsing:
     def test_parse_iso_date_handles_z_and_offset(self):
-        assert parse_iso_date("2026-04-02T21:00:55Z") is not None
-        assert parse_iso_date("2026-04-02T21:00:55+00:00") is not None
+        want = datetime(2026, 4, 2, 21, 0, 55, tzinfo=timezone.utc)
+        assert parse_iso_date("2026-04-02T21:00:55Z") == want
+        assert parse_iso_date("2026-04-02T21:00:55+00:00") == want
+        # An offset is converted to UTC, not dropped (the DB stores naive).
+        got = parse_iso_date("2026-04-02T16:00:55-05:00")
+        assert got == want and got.tzinfo == timezone.utc
+        # Naive and date-only values are read as UTC.
+        assert parse_iso_date("2026-04-02T21:00:55") == want
+        assert parse_iso_date("2026-04-02") == datetime(2026, 4, 2, tzinfo=timezone.utc)
+
+    def test_parse_rfc822_date_reads_pubdate_as_utc(self):
+        from job_applier.sources.base import parse_rfc822_date
+
+        assert parse_rfc822_date("Thu, 02 Apr 2026 16:00:55 -0500") == datetime(
+            2026, 4, 2, 21, 0, 55, tzinfo=timezone.utc
+        )
+        assert parse_rfc822_date("") is None
+        assert parse_rfc822_date("garbage") is None
+
+    def test_parse_epoch_seconds_and_millis(self):
+        from job_applier.sources.base import parse_epoch
+
+        want = datetime(2026, 4, 2, 21, 0, 55, tzinfo=timezone.utc)
+        ts = int(want.timestamp())
+        assert parse_epoch(ts) == want
+        assert parse_epoch(str(ts)) == want
+        assert parse_epoch(ts * 1000, millis=True) == want
+        assert parse_epoch(None) is None and parse_epoch(0) is None
+        assert parse_epoch("soon") is None
+
+    def test_parse_date_multi_converts_offsets_to_utc(self):
+        assert parse_date_multi("2026-04-03T01:00:00+04:00") == datetime(
+            2026, 4, 2, 21, tzinfo=timezone.utc
+        )
 
     def test_parse_iso_date_rejects_empty_and_non_string(self):
         assert parse_iso_date(None) is None

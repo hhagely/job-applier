@@ -259,7 +259,7 @@ def match_profile(
     return stats
 
 
-MATCH_TASK_KIND = "match"
+MATCH_TASK_KIND = tasks.MATCH
 
 
 def start_rematch(profile_id: int) -> str:

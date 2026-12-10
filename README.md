@@ -184,7 +184,10 @@ it tells you *why*, which is what you need to decide whether to apply.
 
 **Queue** (`/`) is a master–detail list: rows on the left, match breakdown on the
 right. Triage by setting a status — `interested`, `drafted`, `applied`, `screening`,
-`interviewing`, `rejected`, `archived`. Filter chips narrow by status, source, ease of
+`interviewing`, `rejected`, `no_response`, `archived`. `no_response` is for an
+application nobody ever answered, kept apart from real rejections: **Follow-ups**
+groups applications that have been silent too long under a **Ghosted?** heading
+(the cut-off is on **Settings**), each with a one-click button to close it out. Filter chips narrow by status, source, ease of
 applying, and minimum score, and your filter selection persists between sessions.
 
 When an employer gets in touch, type their name (or part of the job title) into the
@@ -472,7 +475,7 @@ has no title keywords, seniority terms, or required tech at all.
 Per-company slugs (Greenhouse, Lever, Ashby, Workday, Workable, SmartRecruiters,
 Jibe, Oracle, Pinpoint, Teamtailor) live in the database (`SourceSlug` table), not in code. Initial
 setup seeds the table from `src/job_applier/sources/companies.py` on first
-`job-applier init` — and the seed is per-source, so adding a new source type
+`uv run job-applier init` — and the seed is per-source, so adding a new source type
 later picks up its seed on the next `init` without disturbing the populated
 tables. Companies added to the seed later go in `SEED_BATCHES` at the bottom of
 that file instead: every install picks each batch up once on its next start
@@ -607,7 +610,7 @@ so the `baseline → tailored` delta and prior-resume scores remain visible.
 | `make refresh-slugs-full`| Discover + re-verify existing slugs (auto-disables dead boards)   |
 | `make prune`             | Clear description/raw on old or archived postings (keeps hashes)  |
 | `make dedupe-jd`         | Backfill JD SimHash fingerprints + soft-link near-duplicate JDs   |
-| `make lint`              | `ruff check src/`                                                 |
+| `make lint`              | `uv run ruff check src/`                                          |
 | `make test`              | Run backend + frontend test suites                                |
 | `make test-api`          | Backend tests (pytest)                                            |
 | `make test-web`          | Frontend tests (vitest)                                           |

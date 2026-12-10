@@ -6,6 +6,8 @@ a cycle). They are re-exported here so the adapters can keep importing everythin
 they need from one place — ``from job_applier.sources.base import RawJob, ...``.
 """
 
+from __future__ import annotations
+
 import logging
 import re
 from collections.abc import Callable, Iterable, Iterator
@@ -13,7 +15,13 @@ from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from itertools import islice
 from typing import Protocol, TypeVar
 
-from job_applier.contracts import RawJob, parse_date_multi, parse_iso_date
+from job_applier.contracts import (
+    RawJob,
+    parse_date_multi,
+    parse_epoch,
+    parse_iso_date,
+    parse_rfc822_date,
+)
 
 __all__ = [
     "BOARD_WORKERS",
@@ -23,6 +31,8 @@ __all__ = [
     "fetch_boards",
     "looks_remote",
     "parse_date_multi",
+    "parse_epoch",
+    "parse_rfc822_date",
     "parse_iso_date",
 ]
 

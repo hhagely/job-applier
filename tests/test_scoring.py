@@ -801,3 +801,57 @@ def test_task_events_generator_replays_running_task():
     assert "ev-smoke" in joined  # the running task was replayed
     assert '"kind": "ingest"' in joined
     assert any(c.startswith(": connected") for c in chunks)
+
+
+def test_score_pending_does_not_archive_a_job_triaged_mid_run(monkeypatch):
+    """The low-scorer archive runs at the end of a run that can last minutes. A job
+    the user triages after it was scored but before the run ends (here: marked
+    interested from another session, as the UI would) must keep that status."""
+    e = _engine()
+
+    def _run(provider, prompt, **k):
+        if "LowFit" in prompt:
+            return LOW
+        # Scoring the later job: the user triages the low scorer meanwhile.
+        with Session(e) as other:
+            services.bulk_set_status(other, [low_id], ApplicationStatus.interested)
+        return CANNED
+
+    monkeypatch.setattr(scoring.providers, "run", _run)
+    monkeypatch.setattr(scoring, "chunk_jobs", lambda jobs: [[j] for j in jobs])
+    with Session(e) as s:
+        _seed_resume(s)
+        low_id = _seed_job(s, title="LowFit Engineer").id
+        later_id = _seed_job(s, title="Senior Engineer").id
+        run = scoring.score_pending(s, provider="claude", job_ids=[low_id, later_id])
+        outcomes = {o.job_id: o.score for o in run}
+        assert outcomes[low_id] == 40
+    with Session(e) as s:
+        assert s.get(JobPosting, low_id).application.status == ApplicationStatus.interested
+
+
+def test_score_pending_recovers_from_a_failed_flush(monkeypatch):
+    """A job whose DB write fails (e.g. "database is locked") leaves the Session
+    needing a rollback; later jobs must still score instead of all failing with
+    PendingRollbackError."""
+    real_score_one = scoring.score_one
+
+    def _score_one(session, provider, resume_text, job, **k):
+        if "Broken" in job.title:
+            session.add(JobPosting(source="test", source_id="x", url="u", title=None))
+            session.flush()  # NOT NULL violation -> session needs rollback
+        return real_score_one(session, provider, resume_text, job, **k)
+
+    monkeypatch.setattr(scoring.providers, "run", lambda *a, **k: CANNED)
+    monkeypatch.setattr(scoring, "score_one", _score_one)
+    e = _engine()
+    with Session(e) as s:
+        _seed_resume(s)
+        broken = _seed_job(s, title="Broken Engineer")
+        ok = _seed_job(s, title="Senior Engineer")
+        ids = [broken.id, ok.id]
+        # One job per batch so each goes through score_one, broken one first.
+        monkeypatch.setattr(scoring, "chunk_jobs", lambda jobs: [[j] for j in jobs])
+        outcomes = {o.job_id: o for o in scoring.score_pending(s, provider="claude", job_ids=ids)}
+    assert outcomes[ids[0]].error is not None
+    assert outcomes[ids[1]].score == 82 and outcomes[ids[1]].error is None
