@@ -1,0 +1,94 @@
+"""``startup.prepare_data`` runs under a data-dir lock, so two backends starting
+on one fresh data dir don't both create the same table or seed the same rows."""
+
+from __future__ import annotations
+
+import threading
+
+import pytest
+from sqlmodel import Session, func, select
+
+from job_applier import startup
+from job_applier.models import db
+from job_applier.models.db import SourceSlug
+from job_applier.sources import refresh
+
+
+@pytest.fixture(autouse=True)
+def _fresh_data_dir(tmp_path, monkeypatch):
+    """A data dir no other test has prepared, so both runs meet a missing schema
+    and empty seed tables. The session-wide isolation dir is shared, and earlier
+    tests have already run prepare_data on it."""
+    from job_applier.config import settings
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "db_path", tmp_path / "jobs.db")
+    monkeypatch.setattr(settings, "resumes_dir", tmp_path / "resumes")
+    monkeypatch.setattr(settings, "applications_dir", tmp_path / "applications")
+    monkeypatch.setattr(db, "_engine", None)
+    yield
+    db.dispose_engine()
+
+
+def _slug_count() -> int:
+    with Session(db.engine()) as session:
+        return session.exec(select(func.count()).select_from(SourceSlug)).one()
+
+
+def test_concurrent_prepare_data_both_succeed_with_one_seed(monkeypatch):
+    # Line both runs up at the first check-then-write step so, without the lock,
+    # each would find the tables missing and try to create them.
+    barrier = threading.Barrier(2)
+    real_create = db.create_db_and_tables
+
+    # With the lock in place the second run can't reach the barrier until the
+    # first is done, so the first gives up waiting after a second and goes ahead.
+    def create_once_lined_up() -> None:
+        try:
+            barrier.wait(timeout=1)
+        except threading.BrokenBarrierError:
+            pass
+        real_create()
+
+    monkeypatch.setattr(db, "create_db_and_tables", create_once_lined_up)
+
+    errors: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            startup.prepare_data()
+        except BaseException as exc:  # noqa: BLE001 - reported to the main thread below
+            errors.append(exc)
+
+    threads = [threading.Thread(target=run) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=60)
+
+    assert errors == []
+    with Session(db.engine()) as session:
+        seeded = {
+            (row.source, row.slug.lower()) for row in session.exec(select(SourceSlug))
+        }
+    assert _slug_count() == len(seeded) > 0
+    # A third run finds nothing left to do.
+    assert refresh.seed_if_empty() == 0
+
+
+def test_waiter_times_out_with_a_clear_message():
+    with startup.data_dir_lock():
+        with pytest.raises(startup.StartupLockTimeout, match=r"\.startup\.lock"):
+            with startup.data_dir_lock(timeout=0.3):
+                pass
+
+
+def test_lock_is_released_after_a_failed_run(monkeypatch):
+    def broken() -> None:
+        raise RuntimeError("migration failed")
+
+    monkeypatch.setattr(db, "create_db_and_tables", broken)
+    with pytest.raises(RuntimeError, match="migration failed"):
+        startup.prepare_data()
+    with startup.data_dir_lock(timeout=0.3):
+        pass

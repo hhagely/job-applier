@@ -1,11 +1,104 @@
 """Bringing the data dir up to this version: the one sequence both app launch and
-a backup restore run, so a fix-up added for one can't be skipped by the other."""
+a backup restore run, so a fix-up added for one can't be skipped by the other.
+
+It runs under ``data_dir_lock``, an OS file lock on ``<data_dir>/.startup.lock``,
+so two processes starting on one data dir take turns instead of racing."""
 
 from __future__ import annotations
+
+import os
+import sys
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+
+from job_applier.config import settings
+
+LOCK_NAME = ".startup.lock"
+# Below the desktop shell's 30 s health wait (its waitForHealth), so
+# a launch stuck on the lock fails with StartupLockTimeout, which names the lock
+# file, before the shell gives up with its generic "did not become healthy" dialog.
+LOCK_TIMEOUT_SECONDS = 25.0
+_POLL_SECONDS = 0.1
+
+
+class StartupLockTimeout(RuntimeError):
+    """Another process held the data dir's startup lock past the timeout."""
+
+
+def _try_lock(fd: int) -> bool:
+    """Take an exclusive, non-blocking lock on ``fd``; False if it's held."""
+    if sys.platform == "win32":
+        import msvcrt
+
+        os.lseek(fd, 0, os.SEEK_SET)
+        try:
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        except OSError:
+            return False
+        return True
+    import fcntl
+
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    return True
+
+
+def _unlock(fd: int) -> None:
+    if sys.platform == "win32":
+        import msvcrt
+
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        return
+    import fcntl
+
+    fcntl.flock(fd, fcntl.LOCK_UN)
+
+
+@contextmanager
+def data_dir_lock(timeout: float = LOCK_TIMEOUT_SECONDS) -> Iterator[None]:
+    """Hold an OS file lock on ``<data_dir>/.startup.lock``, across processes.
+
+    Polls instead of blocking so a waiter can give up. The OS drops the lock if
+    its holder dies, so a crashed process never leaves it stuck; the file itself
+    is left in place (deleting it would let two processes lock different files).
+
+    Raises:
+        StartupLockTimeout: the lock was still held after ``timeout`` seconds.
+    """
+    data_dir = Path(settings.data_dir)
+    data_dir.mkdir(parents=True, exist_ok=True)
+    path = data_dir / LOCK_NAME
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        deadline = time.monotonic() + timeout
+        while not _try_lock(fd):
+            if time.monotonic() >= deadline:
+                raise StartupLockTimeout(
+                    f"Another job-applier process has been preparing the data in "
+                    f"{data_dir} for over {timeout:.0f}s (lock file {path}). If no "
+                    f"other copy is running, quit and start again."
+                )
+            time.sleep(_POLL_SECONDS)
+        try:
+            yield
+        finally:
+            _unlock(fd)
+    finally:
+        os.close(fd)
 
 
 def prepare_data() -> None:
     """Create/migrate the schema, then run the filesystem and seed fix-ups.
+
+    Runs under ``data_dir_lock``: each step checks and then writes (a missing
+    table, a missing column, an unapplied seed batch, a legacy drafts dir), so
+    two processes starting on one data dir would otherwise both act on the same
+    check and one would fail. A process that waits finds the work done.
 
     - ``create_db_and_tables`` creates missing tables and runs the idempotent
       ``ALTER TABLE`` migrations, so an older DB (or an older backup) lands on
@@ -17,11 +110,15 @@ def prepare_data() -> None:
       DB starts with an empty SourceSlug table and ingest silently runs only the
       config-free aggregators. Idempotent + per-source, so it's a no-op on an
       already-populated DB.
+
+    Raises:
+        StartupLockTimeout: another process held the lock past the timeout.
     """
     from job_applier import profiles
     from job_applier.models.db import create_db_and_tables
     from job_applier.sources.refresh import seed_if_empty
 
-    create_db_and_tables()
-    profiles.adopt_legacy_drafts()
-    seed_if_empty()
+    with data_dir_lock():
+        create_db_and_tables()
+        profiles.adopt_legacy_drafts()
+        seed_if_empty()
