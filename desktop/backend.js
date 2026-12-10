@@ -7,10 +7,8 @@ const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { openBackendLog, backendExitMessage } = require('./backend-log');
+const { isDev, repoRoot } = require('./paths');
 const { resolveShellPath } = require('./util');
-
-const isDev = !app.isPackaged;
-const repoRoot = path.join(__dirname, '..');
 
 let backendProc = null;
 

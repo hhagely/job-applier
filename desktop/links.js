@@ -1,13 +1,14 @@
 // External links: send third-party http(s) URLs to the OS browser.
 
 const { shell } = require('electron');
+const { LOOPBACK_HOST } = require('./util');
 
-// The app itself is served from 127.0.0.1 (web port) with PDFs on 127.0.0.1
-// (api port); everything else is a third-party URL.
+// The app itself is served from the loopback host (web port) with PDFs on it
+// too (api port); everything else is a third-party URL.
 function isInternalUrl(target) {
 	try {
 		const host = new URL(target).hostname;
-		return host === '127.0.0.1' || host === 'localhost';
+		return host === LOOPBACK_HOST || host === 'localhost';
 	} catch {
 		return false;
 	}

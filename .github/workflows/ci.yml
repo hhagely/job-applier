@@ -59,3 +59,8 @@ jobs:
 
       - name: Test
         run: npm test
+
+      # The shell's plain-Node helpers; node --test needs no install.
+      - name: Desktop shell tests
+        working-directory: desktop
+        run: npm test

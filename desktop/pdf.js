@@ -4,7 +4,7 @@
 
 const { BrowserWindow, session } = require('electron');
 const http = require('node:http');
-const { freePort } = require('./util');
+const { freePort, listenLoopback, loopbackUrl } = require('./util');
 
 let pdfServer = null;
 
@@ -84,8 +84,8 @@ async function startPdfService() {
 			}
 		});
 	});
-	await new Promise((resolve) => pdfServer.listen(port, '127.0.0.1', resolve));
-	return `http://127.0.0.1:${port}`;
+	await listenLoopback(pdfServer, port);
+	return loopbackUrl(port);
 }
 
 function stopPdfService() {
