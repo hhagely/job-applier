@@ -720,6 +720,7 @@ def test_suggest_roles_reattaches_to_a_running_task(client, monkeypatch):
         r = c.post("/api/ai/suggest-roles", json={})
     finally:
         app.dependency_overrides.pop(require_ai_ready, None)
+    assert r.status_code == 200
     assert r.json() == {"task_id": "t-running"}
 
 
