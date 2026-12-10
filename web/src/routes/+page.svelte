@@ -617,12 +617,6 @@
 	.search {
 		width: 100%;
 	}
-	.toolbar-row {
-		display: flex;
-		align-items: center;
-		gap: 9px;
-		flex-wrap: wrap;
-	}
 	.qtabs {
 		display: flex;
 		gap: 4px;

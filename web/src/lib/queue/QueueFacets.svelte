@@ -110,21 +110,3 @@
 		</button>
 	{/each}
 </div>
-
-<style>
-	.toolbar-row {
-		display: flex;
-		align-items: center;
-		gap: 9px;
-		flex-wrap: wrap;
-	}
-	.toolbar-row .lbl {
-		font-size: 11px;
-		font-weight: 640;
-		letter-spacing: 0.05em;
-		text-transform: uppercase;
-		color: var(--faint);
-		width: 52px;
-		flex: none;
-	}
-</style>
