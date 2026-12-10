@@ -7,6 +7,9 @@ import {
 	relTime,
 	formatOverdue,
 	parseApiDate,
+	calendarDay,
+	fmtCalendarDate,
+	localToday,
 	DAY_MS
 } from './date';
 
@@ -97,5 +100,22 @@ describe('parseApiDate', () => {
 		// move the date.
 		expect(parseApiDate('2026-12-10T00:00:00').toISOString().slice(0, 10)).toBe('2026-12-10');
 		expect(parseApiDate('2026-12-10').toISOString().slice(0, 10)).toBe('2026-12-10');
+	});
+});
+
+describe('calendar-date fields (follow-ups)', () => {
+	it('calendarDay is the stored UTC day, in any zone', () => {
+		expect(calendarDay('2026-12-17T00:00:00')).toBe('2026-12-17');
+		expect(calendarDay('2026-12-17T00:00:00Z')).toBe('2026-12-17');
+	});
+	it('fmtCalendarDate renders the stored day, not the local one', () => {
+		const expected = new Date(Date.UTC(2026, 11, 17)).toLocaleDateString(undefined, {
+			timeZone: 'UTC'
+		});
+		expect(fmtCalendarDate('2026-12-17T00:00:00')).toBe(expected);
+		expect(fmtCalendarDate(null)).toBe('—');
+	});
+	it('localToday uses local date parts', () => {
+		expect(localToday(new Date(2026, 0, 5, 23, 59).getTime())).toBe('2026-01-05');
 	});
 });

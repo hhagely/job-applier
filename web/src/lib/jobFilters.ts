@@ -1,5 +1,5 @@
 import type { Job } from '$lib/api';
-import { daysOverdue, parseApiDate } from '$lib/date';
+import { calendarDay, daysOverdue, localToday } from '$lib/date';
 
 // Shared domain predicates for "what counts as archived / unreviewed / active".
 // These encode a backend rule (the ApplicationStatus lifecycle) that the Queue,
@@ -66,9 +66,11 @@ export function isGhosted(
 	return j.application?.status === 'applied' && daysSinceContact(j, now) >= afterDays;
 }
 
-/** A follow-up that is due (past its date and not already resolved by an outcome). */
+/** A follow-up that is due (its day has come, locally, and no outcome resolved
+ *  it). Compared by calendar day, so a follow-up for the 17th isn't flagged on
+ *  the evening of the 16th west of UTC. */
 export function isFollowupDue(j: Job, now = Date.now()): boolean {
 	const due = j.application?.next_followup_at;
 	if (!due || j.application?.outcome) return false;
-	return parseApiDate(due).getTime() <= now;
+	return calendarDay(due) <= localToday(now);
 }

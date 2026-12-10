@@ -25,6 +25,28 @@ export function fmtDate(iso: string | null | undefined): string {
 	return iso ? parseApiDate(iso).toLocaleDateString() : '—';
 }
 
+/**
+ * `yyyy-mm-dd` of a *calendar-date* field (a follow-up date). The date picker
+ * sends `2026-12-17`, which is stored as UTC midnight, so the day it means is the
+ * UTC day — reading it in local time would show 12/16 anywhere west of UTC.
+ */
+export function calendarDay(iso: string): string {
+	return parseApiDate(iso).toISOString().slice(0, 10);
+}
+
+/** Locale rendering of a calendar-date field (see {@link calendarDay}), or an em
+ *  dash for null/empty. */
+export function fmtCalendarDate(iso: string | null | undefined): string {
+	return iso ? parseApiDate(iso).toLocaleDateString(undefined, { timeZone: 'UTC' }) : '—';
+}
+
+/** Today's local `yyyy-mm-dd`, the day a calendar date is compared against. */
+export function localToday(now: number = Date.now()): string {
+	const d = new Date(now);
+	const pad = (n: number) => String(n).padStart(2, '0');
+	return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
 /** Locale date + time, or empty string — the detail-view timestamp format. */
 export function fmtDateTime(iso: string | null | undefined): string {
 	return iso ? parseApiDate(iso).toLocaleString() : '';

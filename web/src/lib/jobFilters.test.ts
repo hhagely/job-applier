@@ -88,4 +88,12 @@ describe('isFollowupDue', () => {
 	it('is false once an outcome is recorded, even if overdue', () => {
 		expect(isFollowupDue(job({ next_followup_at: past, outcome: 'replied' }), now)).toBe(false);
 	});
+
+	it('goes by calendar day: not due the evening before, due from local midnight', () => {
+		// A picked date is stored as UTC midnight. West of UTC, the evening of the
+		// 16th is already past that instant, but the follow-up is for the 17th.
+		const picked = job({ next_followup_at: '2026-12-17T00:00:00' });
+		expect(isFollowupDue(picked, new Date(2026, 11, 16, 20, 0).getTime())).toBe(false);
+		expect(isFollowupDue(picked, new Date(2026, 11, 17, 0, 1).getTime())).toBe(true);
+	});
 });
