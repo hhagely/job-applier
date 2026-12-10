@@ -99,8 +99,15 @@ def generate_draft(
     *,
     model: Optional[str] = None,
     progress_cb: Optional[Callable[[str], None]] = None,
+    print_base: Optional[str] = None,
 ) -> DraftResult:
     """Generate + persist a tailored draft for one job, then re-score it.
+
+    With ``print_base`` (the backend's own base URL, which every in-app run
+    passes), the PDFs print through the loopback print-HTML endpoint, the same
+    path as "Re-render PDFs" and the only one the packaged app's print service
+    accepts. Without it (CLI, tests), the HTML is printed from a temp file, which
+    only the Playwright transport can load.
 
     Stages: drafting -> rendering -> scoring -> done. Character bans are enforced
     server-side (sanitize + assert) so output is submission-safe regardless of
@@ -138,10 +145,19 @@ def generate_draft(
 
     _stage("rendering")
     for kind, md in (("resume", resume_md), ("cover_letter", cover_md)):
-        html = drafts.render_print_html(md, kind)  # type: ignore[arg-type]
-        drafts.render_pdf(  # type: ignore[arg-type]
-            job.id, kind, _render_html_to_pdf(html), profile_id=profile_id
-        )
+        if print_base is not None:
+            from job_applier import pdf
+
+            # The endpoint renders the markdown save_markdown just wrote (cleaned
+            # the same way as ``md``), so the output matches the in-memory text.
+            pdf_bytes = pdf.render_to_pdf(
+                drafts.print_url(print_base, job.id, kind, profile_id)  # type: ignore[arg-type]
+            )
+        else:
+            pdf_bytes = _render_html_to_pdf(
+                drafts.render_print_html(md, kind)  # type: ignore[arg-type]
+            )
+        drafts.render_pdf(job.id, kind, pdf_bytes, profile_id=profile_id)  # type: ignore[arg-type]
 
     # Drafting a job marks it "drafted" so the queue's status filters stay honest,
     # but never regress a job the user has already advanced past drafting.

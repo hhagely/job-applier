@@ -208,6 +208,17 @@ def move_legacy_draft_dirs(profile_id: int) -> int:
     return moved
 
 
+def print_url(base: str, job_id: int, kind: DraftKind, profile_id: int) -> str:
+    """Absolute URL of a draft's print-HTML endpoint on the backend at ``base``.
+
+    The one URL shape every PDF print goes through, and the only kind the
+    packaged app's print service accepts (``isPrintableUrl`` in desktop/util.js).
+    Carries the profile explicitly: the print request is a separate HTTP call and
+    must print the same profile's markdown even if the user switches meanwhile.
+    """
+    return f"{base.rstrip('/')}/api/jobs/{job_id}/draft/{kind}/print.html?profile_id={profile_id}"
+
+
 def render_print_html(md_text: str, kind: DraftKind) -> str:
     """Assemble the standalone, print-ready HTML document for a draft.
 

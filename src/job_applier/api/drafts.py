@@ -62,8 +62,7 @@ def _print_url(request: Request, job_id: int, kind: drafts.DraftKind, profile_id
     and it must print the same profile's markdown even if the user switches
     profiles while it runs.
     """
-    base = str(request.base_url).rstrip("/")
-    return f"{base}/api/jobs/{job_id}/draft/{kind}/print.html?profile_id={profile_id}"
+    return drafts.print_url(str(request.base_url), job_id, kind, profile_id)
 
 
 def _render_draft_pdfs(request: Request, job_id: int, profile_id: int) -> None:
@@ -177,6 +176,7 @@ def download_draft_cover_letter(
 
 @router.post("/api/jobs/{job_id}/ai/draft", response_model=StartTaskOut)
 def start_ai_draft(
+    request: Request,
     job: JobPosting = Depends(require_job),
     provider: str = Depends(require_ai_ready),
     session: Session = Depends(get_session),
@@ -189,6 +189,7 @@ def start_ai_draft(
         provider=provider,
         model=model,
         job_id=job.id,
+        print_base=str(request.base_url),
     )
     task_id = ai_tasks.start_task(
         ai_tasks.DRAFT,

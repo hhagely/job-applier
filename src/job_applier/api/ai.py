@@ -414,9 +414,16 @@ DRAFT_TASK_STEPS = 3
 
 
 def run_generate_draft_task(
-    state: TaskState, *, provider: str, model: str | None, job_id: int
+    state: TaskState,
+    *,
+    provider: str,
+    model: str | None,
+    job_id: int,
+    print_base: str | None = None,
 ) -> None:
-    """Worker body for a tailored-draft run on the task's own DB session."""
+    """Worker body for a tailored-draft run on the task's own DB session.
+    ``print_base`` is the backend's own base URL, so the PDFs print through the
+    loopback print-HTML endpoint (see ``drafting.generate_draft``)."""
 
     def _cb(stage: str) -> None:
         state.done = _DRAFT_STAGES.get(stage, state.done)
@@ -427,11 +434,18 @@ def run_generate_draft_task(
         job = session.get(JobPosting, job_id)
         if job is None:
             raise ValueError(f"job {job_id} not found")
-        drafting.generate_draft(session, provider, job, model=model, progress_cb=_cb)
+        drafting.generate_draft(
+            session, provider, job, model=model, progress_cb=_cb, print_base=print_base
+        )
 
 
 def _run_draft_batch(
-    state: TaskState, *, provider: str, model: str | None, job_ids: list[int]
+    state: TaskState,
+    *,
+    provider: str,
+    model: str | None,
+    job_ids: list[int],
+    print_base: str | None = None,
 ) -> None:
     """Worker body: draft each job in turn on the task's own DB session, advancing
     progress one step per job. One job's failure is recorded and the batch keeps
@@ -443,7 +457,9 @@ def _run_draft_batch(
             try:
                 if job is None:
                     raise ValueError("job not found")
-                drafting.generate_draft(session, provider, job, model=model)
+                drafting.generate_draft(
+                    session, provider, job, model=model, print_base=print_base
+                )
                 state.results.append(f"{job_id}  drafted  {title}")
             except Exception as exc:  # noqa: BLE001 - one bad job shouldn't kill the batch
                 # A failed commit leaves the shared Session inactive; roll back so
@@ -459,6 +475,7 @@ def _run_draft_batch(
 @router.post("/draft-batch", response_model=StartTaskOut)
 def start_draft_batch(
     body: DraftBatchIn,
+    request: Request,
     session: Session = Depends(get_session),
     provider: str = Depends(require_ai_ready),
 ) -> StartTaskOut:
@@ -473,7 +490,11 @@ def start_draft_batch(
 
     model = generation_model(session, provider)
     fn = functools.partial(
-        _run_draft_batch, provider=provider, model=model, job_ids=ids
+        _run_draft_batch,
+        provider=provider,
+        model=model,
+        job_ids=ids,
+        print_base=str(request.base_url),
     )
     task_id = tasks.start_task(
         tasks.DRAFT_BATCH, len(ids), fn, profile_id=session_profile_id(session)
