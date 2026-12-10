@@ -46,10 +46,6 @@ TaskStatus = Literal["running", "done", "error"]
 # A serialized JSON-safe view of a TaskState, as pushed to subscribers.
 TaskSnapshot = dict
 
-# Task kinds that only touch the network + DB, never an AI CLI. These get their
-# own worker so a long scrape doesn't hold up scoring/drafting; everything else
-# shares the AI lane, where serializing is the point (see the module docstring).
-# ``match`` is DB-only; it rides this lane so it queues behind a scrape's writes.
 # The task kinds, named once. The frontend's progress labels (KIND_LABELS in
 # web/src/lib/taskStream.svelte.ts) key on these strings; a test keeps them in step.
 INGEST = "ingest"
@@ -63,6 +59,10 @@ TASK_KINDS = frozenset(
     {INGEST, REFRESH_COMPANIES, MATCH, SCORE_PENDING, DRAFT, DRAFT_BATCH, SUGGEST_ROLES}
 )
 
+# Task kinds that only touch the network + DB, never an AI CLI. These get their
+# own worker so a long scrape doesn't hold up scoring/drafting; everything else
+# shares the AI lane, where serializing is the point (see the module docstring).
+# ``match`` is DB-only; it rides this lane so it queues behind a scrape's writes.
 NET_KINDS = frozenset({INGEST, REFRESH_COMPANIES, MATCH})
 AI_LANE = "ai"
 NET_LANE = "net"
