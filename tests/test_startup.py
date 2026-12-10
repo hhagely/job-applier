@@ -6,9 +6,10 @@ from __future__ import annotations
 import threading
 
 import pytest
+from typer.testing import CliRunner
 from sqlmodel import Session, func, select
 
-from job_applier import startup
+from job_applier import cli, startup
 from job_applier.models import db
 from job_applier.models.db import SourceSlug
 from job_applier.sources import refresh
@@ -35,14 +36,16 @@ def _slug_count() -> int:
         return session.exec(select(func.count()).select_from(SourceSlug)).one()
 
 
-def test_concurrent_prepare_data_both_succeed_with_one_seed(monkeypatch):
-    # Line both runs up at the first check-then-write step so, without the lock,
-    # each would find the tables missing and try to create them.
+def _line_up_schema_creation(monkeypatch) -> None:
+    """Line both runs up at the first check-then-write step so, without the lock,
+    each would find the tables missing and try to create them.
+
+    With the lock in place the second run can't reach the barrier until the
+    first is done, so the first gives up waiting after a second and goes ahead.
+    """
     barrier = threading.Barrier(2)
     real_create = db.create_db_and_tables
 
-    # With the lock in place the second run can't reach the barrier until the
-    # first is done, so the first gives up waiting after a second and goes ahead.
     def create_once_lined_up() -> None:
         try:
             barrier.wait(timeout=1)
@@ -52,21 +55,25 @@ def test_concurrent_prepare_data_both_succeed_with_one_seed(monkeypatch):
 
     monkeypatch.setattr(db, "create_db_and_tables", create_once_lined_up)
 
+
+def _run_concurrently(*targets) -> list[BaseException]:
     errors: list[BaseException] = []
 
-    def run() -> None:
+    def run(target) -> None:
         try:
-            startup.prepare_data()
+            target()
         except BaseException as exc:  # noqa: BLE001 - reported to the main thread below
             errors.append(exc)
 
-    threads = [threading.Thread(target=run) for _ in range(2)]
+    threads = [threading.Thread(target=run, args=(t,)) for t in targets]
     for t in threads:
         t.start()
     for t in threads:
         t.join(timeout=60)
+    return errors
 
-    assert errors == []
+
+def _assert_seeded_once() -> None:
     with Session(db.engine()) as session:
         seeded = {
             (row.source, row.slug.lower()) for row in session.exec(select(SourceSlug))
@@ -74,6 +81,29 @@ def test_concurrent_prepare_data_both_succeed_with_one_seed(monkeypatch):
     assert _slug_count() == len(seeded) > 0
     # A third run finds nothing left to do.
     assert refresh.seed_if_empty() == 0
+
+
+def test_concurrent_prepare_data_both_succeed_with_one_seed(monkeypatch):
+    _line_up_schema_creation(monkeypatch)
+    assert _run_concurrently(startup.prepare_data, startup.prepare_data) == []
+    _assert_seeded_once()
+
+
+def test_cli_init_alongside_prepare_data_seeds_once(monkeypatch):
+    _line_up_schema_creation(monkeypatch)
+    assert _run_concurrently(cli.init, startup.prepare_data) == []
+    _assert_seeded_once()
+
+
+@pytest.mark.parametrize("command", ["init", "ingest", "prune", "dedupe-jd"])
+def test_cli_lock_timeout_exits_cleanly(monkeypatch, command):
+    monkeypatch.setattr(startup, "LOCK_TIMEOUT_SECONDS", 0.3)
+    with startup.data_dir_lock():
+        result = CliRunner().invoke(cli.app, [command])
+    assert result.exit_code == 1
+    assert ".startup.lock" in result.output
+    assert "Traceback" not in result.output
+    assert isinstance(result.exception, SystemExit)
 
 
 def test_waiter_times_out_with_a_clear_message():
