@@ -95,13 +95,13 @@ export const actions: Actions = {
 	},
 
 	// Step 3: the first scrape, as a background task the wizard watches on the
-	// shared task stream.
+	// shared task stream. `error` is the key createTaskRunner reads.
 	startIngest: async ({ fetch }) => {
 		try {
 			const { task_id } = await api.startIngest(fetch, serverApiBase());
 			return { task_id };
 		} catch (e) {
-			return fail(failStatus(e), { ingestError: errorReason(e) });
+			return fail(failStatus(e), { error: errorReason(e) });
 		}
 	},
 

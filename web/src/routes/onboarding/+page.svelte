@@ -4,7 +4,7 @@
 	import type { SubmitFunction } from '@sveltejs/kit';
 	import type { Provider, Resume } from '$lib/api';
 	import ProviderList from '$lib/ProviderList.svelte';
-	import { taskStream } from '$lib/taskStream.svelte';
+	import { createTaskRunner } from '$lib/taskRunner.svelte';
 	import { US_STATES } from '$lib/usStates';
 	import type { PageData } from './$types';
 
@@ -100,44 +100,21 @@
 		onError: (m) => (stateErr = m)
 	});
 
-	let ingestState = $state<'idle' | 'running' | 'done' | 'error'>('idle');
-	let ingestProgress = $state({ done: 0, total: 0 });
-	let ingestCount = $state(0);
-	let ingestErr = $state('');
-	let ingestTaskId = $state<string | null>(null);
-
-	// Event-driven: the action hands back the task id, and the $effect below reads
-	// its progress from the shared stream the root layout already holds open.
-	const fetchJobs = wizardAction({
-		errorKey: 'ingestError',
-		busy: (b) => {
-			if (!b) return;
-			ingestState = 'running';
-			ingestErr = '';
-		},
-		onOk: (d) => (ingestTaskId = String(d.task_id)),
-		onError: (m) => {
-			ingestErr = m;
-			ingestState = 'error';
-		}
+	// The first scrape is a background task tracked by the shared runner: the
+	// stream drives progress, and the runner gives up waiting if no snapshot ever
+	// arrives (a dead event stream) instead of leaving the step stuck on "running".
+	const ingestRun = createTaskRunner({ kind: 'ingest', failMessage: 'Could not start the scrape.' });
+	const ingestState = $derived.by((): 'idle' | 'running' | 'done' | 'error' => {
+		if (ingestRun.busy) return 'running';
+		if (ingestRun.error || ingestRun.snap?.status === 'error') return 'error';
+		if (ingestRun.snap?.status === 'done') return 'done';
+		return 'idle';
 	});
-
-	// Drive the wizard's ingest UI off the shared event stream, keyed by the id we
-	// started, so per-source progress and the terminal state arrive as pushes.
-	$effect(() => {
-		if (!ingestTaskId) return;
-		const snap = taskStream.tasks[ingestTaskId];
-		if (!snap) return;
-		ingestProgress = { done: snap.done, total: snap.total };
-		if (snap.status === 'done') {
-			// results are per-source summary strings; count them loosely.
-			ingestCount = snap.results.length;
-			ingestState = 'done';
-		} else if (snap.status === 'error') {
-			ingestErr = snap.errors.join('; ') || 'Ingest failed.';
-			ingestState = 'error';
-		}
-	});
+	const ingestErr = $derived(
+		ingestRun.error ?? (ingestRun.snap?.errors.join('; ') || 'Ingest failed.')
+	);
+	// Per-source summary strings; count them loosely.
+	const ingestCount = $derived(ingestRun.snap?.results.length ?? 0);
 </script>
 
 <div class="ob-wrap">
@@ -275,12 +252,12 @@
 				</form>
 
 				{#if ingestState === 'idle'}
-					<form method="POST" action="?/startIngest" class="ob-actions" use:enhance={fetchJobs}>
+					<form method="POST" action="?/startIngest" class="ob-actions" use:enhance={ingestRun.enhance}>
 						<button type="submit" class="btn primary">Fetch jobs now</button>
 					</form>
 				{:else if ingestState === 'running'}
 					<div class="banner info">
-						Fetching… {ingestProgress.done}/{ingestProgress.total} sources
+						Fetching… {ingestRun.snap?.done ?? 0}/{ingestRun.snap?.total ?? 0} sources
 					</div>
 				{:else if ingestState === 'done'}
 					<div class="banner info">
@@ -288,7 +265,7 @@
 					</div>
 				{:else}
 					<p class="err-text">Ingest failed: {ingestErr}</p>
-					<form method="POST" action="?/startIngest" class="ob-actions" use:enhance={fetchJobs}>
+					<form method="POST" action="?/startIngest" class="ob-actions" use:enhance={ingestRun.enhance}>
 						<button type="submit" class="btn">Retry</button>
 					</form>
 				{/if}

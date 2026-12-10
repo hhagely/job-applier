@@ -1,11 +1,42 @@
 import { fireEvent, render, screen } from '@testing-library/svelte';
-import { describe, expect, it, vi } from 'vitest';
-import type { ProvidersResponse } from '$lib/api';
+import { tick } from 'svelte';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { ActionResult, SubmitFunction } from '@sveltejs/kit';
+import type { ProvidersResponse, TaskSnapshot } from '$lib/api';
 
-// use:enhance / form submits need a runtime action; a no-op is enough for render.
-vi.mock('$app/forms', () => ({ enhance: () => ({}) }));
+// use:enhance is stubbed, but each form's submit handler is kept (keyed by its
+// action) so a test can play a form-action result through it.
+const { submits } = vi.hoisted(() => ({ submits: new Map<string, SubmitFunction>() }));
+vi.mock('$app/forms', () => ({
+	enhance: (form: HTMLFormElement, submit?: SubmitFunction) => {
+		if (submit) submits.set(form.getAttribute('action') ?? '', submit);
+		return {};
+	}
+}));
 
 import Page from './+page.svelte';
+import { taskStream } from '$lib/taskStream.svelte';
+
+/** Submit `action`'s form and hand its enhance callback `result`. */
+async function playAction(action: string, result: ActionResult): Promise<void> {
+	const submit = submits.get(action);
+	if (!submit) throw new Error(`no enhanced form for ${action}`);
+	const after = await submit({
+		action: new URL(`http://x/${action}`),
+		formData: new FormData(),
+		formElement: document.createElement('form'),
+		controller: new AbortController(),
+		submitter: null,
+		cancel: () => {}
+	});
+	if (typeof after === 'function') await after({ result, update: vi.fn() } as never);
+	await tick();
+}
+
+afterEach(() => {
+	submits.clear();
+	taskStream.tasks = {};
+});
 
 function makeData(overrides = {}) {
 	return {
@@ -102,5 +133,71 @@ describe('onboarding wizard', () => {
 		expect(save.form?.getAttribute('action')).toBe('?/selectProvider');
 		const hidden = save.form?.querySelector('input[name="provider"]') as HTMLInputElement;
 		expect(hidden.value).toBe('claude');
+	});
+
+	it('moves to the resume step only when the provider save succeeds', async () => {
+		render(Page, { props: { data: makeData() } });
+		await playAction('?/selectProvider', {
+			type: 'failure',
+			status: 422,
+			data: { providerError: 'claude is not logged in' }
+		});
+		expect(screen.getByText('claude is not logged in')).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: /Save & continue/i })).toBeInTheDocument();
+
+		await playAction('?/selectProvider', { type: 'success', status: 200, data: { providerSaved: true } });
+		expect(screen.getByText(/Upload your resume PDF/)).toBeInTheDocument();
+	});
+
+	it('shows the uploaded resume, or why the upload was refused', async () => {
+		render(Page, { props: { data: makeData() } });
+		await fireEvent.click(screen.getByRole('button', { name: /Skip this step/i }));
+		await playAction('?/uploadResume', {
+			type: 'failure',
+			status: 422,
+			data: { resumeError: 'not a PDF' }
+		});
+		expect(screen.getByText('not a PDF')).toBeInTheDocument();
+
+		await playAction('?/uploadResume', {
+			type: 'success',
+			status: 200,
+			data: { resume: { id: 3, original_filename: 'cv.pdf', page_count: 2 } }
+		});
+		expect(screen.getByText('cv.pdf')).toBeInTheDocument();
+		expect(screen.queryByText('not a PDF')).not.toBeInTheDocument();
+	});
+
+	it('reports a home-state save as saved, or its error', async () => {
+		render(Page, { props: { data: makeData() } });
+		await fireEvent.click(screen.getByRole('button', { name: /Skip this step/i }));
+		await fireEvent.click(screen.getByRole('button', { name: /Skip this step/i }));
+		await playAction('?/saveHomeState', { type: 'success', status: 200, data: { stateSaved: true } });
+		expect(screen.getByText(/Saved/)).toBeInTheDocument();
+		await playAction('?/saveHomeState', { type: 'failure', status: 422, data: { stateError: 'unknown state' } });
+		expect(screen.getByText('unknown state')).toBeInTheDocument();
+	});
+
+	it("follows the first scrape's progress and failure from the task stream", async () => {
+		render(Page, { props: { data: makeData() } });
+		await fireEvent.click(screen.getByRole('button', { name: /Skip this step/i }));
+		await fireEvent.click(screen.getByRole('button', { name: /Skip this step/i }));
+		const snap: TaskSnapshot = {
+			id: 't-ingest',
+			kind: 'ingest',
+			status: 'running',
+			done: 3,
+			total: 10,
+			results: [],
+			errors: []
+		};
+		taskStream.tasks = { [snap.id]: snap };
+		await tick();
+		expect(screen.getByText(/Fetching… 3\/10 sources/)).toBeInTheDocument();
+
+		taskStream.tasks = { [snap.id]: { ...snap, status: 'error', errors: ['network down'] } };
+		await tick();
+		expect(screen.getByText('Ingest failed: network down')).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
 	});
 });

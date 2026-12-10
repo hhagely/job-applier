@@ -75,6 +75,14 @@ describe('uploadResume', () => {
 		const file = new File(['%PDF-1.4'], 'me.pdf', { type: 'application/pdf' });
 		expect(await run('uploadResume', { file })).toEqual({ resume });
 	});
+
+	it('passes the API refusal through as resumeError', async () => {
+		api.uploadResume.mockRejectedValue(new ApiError('422', 422, 'not a PDF'));
+		const file = new File(['hello'], 'me.txt', { type: 'text/plain' });
+		const r = (await run('uploadResume', { file })) as Failure;
+		expect(r.status).toBe(422);
+		expect(r.data.resumeError).toMatch(/not a PDF/);
+	});
 });
 
 describe('saveHomeState', () => {
@@ -109,6 +117,30 @@ describe('saveHomeState', () => {
 		await run('saveHomeState', { home_state: '' });
 		expect(api.saveSearchProfile.mock.calls[0][2].home_state).toBeNull();
 	});
+
+	it('passes an unrecognized state through as stateError', async () => {
+		api.getSearchProfile.mockResolvedValue({
+			role_titles: [],
+			title_terms: [],
+			seniority_terms: [],
+			required_tech: [],
+			excluded_tech: [],
+			extracted_skills: [],
+			home_state: null
+		});
+		api.saveSearchProfile.mockRejectedValue(new ApiError('422', 422, 'unknown state'));
+		const r = (await run('saveHomeState', { home_state: 'Narnia' })) as Failure;
+		expect(r.status).toBe(422);
+		expect(r.data.stateError).toMatch(/unknown state/);
+	});
+
+	it('saves nothing when the current profile cannot be read', async () => {
+		api.getSearchProfile.mockRejectedValue(new ApiError('503', 503, 'database is busy'));
+		const r = (await run('saveHomeState', { home_state: 'Texas' })) as Failure;
+		expect(r.status).toBe(503);
+		expect(r.data.stateError).toMatch(/busy/);
+		expect(api.saveSearchProfile).not.toHaveBeenCalled();
+	});
 });
 
 describe('startIngest', () => {
@@ -117,10 +149,10 @@ describe('startIngest', () => {
 		expect(await run('startIngest')).toEqual({ task_id: 't-9' });
 	});
 
-	it('reports a refused start as ingestError', async () => {
+	it('reports a refused start under the error key the task runner reads', async () => {
 		api.startIngest.mockRejectedValue(new ApiError('409', 409, 'a restore is running'));
 		const r = (await run('startIngest')) as Failure;
 		expect(r.status).toBe(409);
-		expect(r.data.ingestError).toMatch(/restore/);
+		expect(r.data.error).toMatch(/restore/);
 	});
 });
