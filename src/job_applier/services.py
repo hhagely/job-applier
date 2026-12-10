@@ -497,3 +497,29 @@ def save_recommendations(session: Session, recommendations: dict) -> SearchProfi
     session.commit()
     session.refresh(p)
     return p
+
+
+# Statuses where the user is still waiting to hear back, so a follow-up date
+# means something.
+FOLLOWUP_ACTIVE_STATUSES = (
+    ApplicationStatus.applied,
+    ApplicationStatus.screening,
+    ApplicationStatus.interviewing,
+)
+
+
+def due_followups(session: Session, now: datetime | None = None) -> list[JobPosting]:
+    """The current profile's jobs whose follow-up date has passed with no outcome
+    recorded, most overdue first."""
+    now = now or datetime.now(timezone.utc)
+    stmt = (
+        select(JobPosting)
+        .join(Application, Application.job_id == JobPosting.id)
+        .where(Application.status.in_(FOLLOWUP_ACTIVE_STATUSES))
+        .where(Application.outcome.is_(None))
+        .where(Application.next_followup_at.is_not(None))
+        .where(Application.next_followup_at <= now)
+    )
+    jobs = list(session.exec(stmt).all())
+    jobs.sort(key=lambda j: j.application.next_followup_at)
+    return jobs
