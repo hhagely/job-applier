@@ -20,7 +20,7 @@ from sqlmodel import Session
 from starlette.responses import StreamingResponse
 
 from job_applier import services
-from job_applier.ai import drafting, providers, scoring, suggest, tasks
+from job_applier.ai import models, providers, runs, suggest, tasks
 from job_applier.api.deps import require_ai_ready
 from job_applier.api.profile import profile_out
 from job_applier.api.schemas import (
@@ -36,12 +36,9 @@ from job_applier.api.schemas import (
     StartTaskOut,
     TaskOut,
 )
-from job_applier.ai.tasks import TaskState
 from job_applier.contracts import (
-    AI_MODEL_KEY_LEGACY,
     AI_PROVIDER_KEY,
     AI_SCORING_MODEL_KEY,
-    LEGACY_AI_MODEL_PROVIDER,
     ai_model_key,
 )
 from job_applier.models.db import JobPosting, get_session, get_setting, set_setting
@@ -111,44 +108,6 @@ def _validate_scoring_model(provider: str, model: str) -> None:
         ) from exc
 
 
-def generation_model(session: Session, provider: str) -> str | None:
-    """``provider``'s configured generation model — used by drafting, suggest-roles,
-    tailored re-scoring and the Test round-trip — or ``None`` for the CLI's default.
-
-    Reads the per-provider key, never a global one: a model name only means
-    something to the CLI it was typed for, so a single shared setting let a value
-    chosen for one provider survive a switch and reach the next one (``claude -p
-    ... --model llama3.1`` exits non-zero, breaking every generation flow at once,
-    with nothing in the UI able to clear it). Keying on the provider makes that
-    unreachable *and* keeps each provider's choice across a round trip.
-    """
-    value = get_setting(session, ai_model_key(provider))
-    if value is None and provider == LEGACY_AI_MODEL_PROVIDER:
-        # Installs predating the namespacing kept one un-suffixed ``ai_model`` row.
-        # Settings only ever rendered that input for Ollama, so the value is
-        # Ollama's and is honored for Ollama alone — which is precisely what stops
-        # it leaking to a newly-selected CLI. Superseded the next time an Ollama
-        # model is saved.
-        value = get_setting(session, AI_MODEL_KEY_LEGACY)
-    return value or None
-
-
-def resolve_scoring_model(session: Session, provider: str) -> str | None:
-    """The model to use for baseline (bulk) scoring: the user's persisted override,
-    else the provider's lighter built-in default (Sonnet on Claude), else the
-    configured generation model (finally the account default when all are unset).
-
-    Baseline scoring is high-volume triage, so it defaults to a cheaper tier than
-    drafting/tailored re-scoring, which keep the configured generation model."""
-    override = get_setting(session, AI_SCORING_MODEL_KEY)
-    if override:
-        return override
-    default = providers.default_scoring_model(provider)
-    if default:
-        return default
-    return generation_model(session, provider)
-
-
 def _providers_out(session: Session) -> ProvidersOut:
     infos = providers.detect_all()
     persisted = get_setting(session, AI_PROVIDER_KEY)
@@ -188,8 +147,8 @@ def _providers_out(session: Session) -> ProvidersOut:
         # falling back to Ollama's own so switching away and back doesn't silently
         # reset a locally-pulled model to the placeholder default.
         model=(
-            (generation_model(session, persisted) if persisted else None)
-            or generation_model(session, "ollama")
+            (models.generation_model(session, persisted) if persisted else None)
+            or models.generation_model(session, "ollama")
             or providers.DEFAULT_OLLAMA_MODEL
         ),
         scoring_model=get_setting(session, AI_SCORING_MODEL_KEY),
@@ -254,32 +213,12 @@ def test_provider(
     if not selected:
         raise HTTPException(400, "no AI provider selected")
     prompt = (body.prompt or _TEST_PROMPT).strip() or _TEST_PROMPT
-    model = generation_model(session, selected)
+    model = models.generation_model(session, selected)
     try:
         output = providers.run(selected, prompt, timeout=60, model=model)
         return AiTestOut(ok=True, output=output, error=None)
     except providers.ProviderError as exc:
         return AiTestOut(ok=False, output=None, error=str(exc))
-
-
-def _run_score_pending(
-    state: TaskState, *, provider: str, model: str | None, job_ids: list[int]
-) -> None:
-    """Worker body: score the resolved job ids on the task's own DB session,
-    updating the progress state after each job."""
-
-    def _cb(outcome: scoring.JobScoreOutcome) -> None:
-        state.done += 1
-        label = f"{outcome.score}/100" if outcome.score is not None else "ERROR"
-        state.results.append(f"{outcome.job_id}  {label}  {outcome.title}")
-        if outcome.error:
-            state.errors.append(f"{outcome.job_id}: {outcome.error}")
-        state.publish()
-
-    with scoring.open_session() as session:
-        scoring.score_pending(
-            session, provider=provider, model=model, job_ids=job_ids, progress_cb=_cb
-        )
 
 
 @router.post("/score-pending", response_model=StartTaskOut)
@@ -321,9 +260,9 @@ def start_score_pending(
 
     # Baseline scoring uses the (cheaper) scoring model, not the generation model that
     # drafting/tailored re-scoring use.
-    model = resolve_scoring_model(session, provider)
+    model = models.resolve_scoring_model(session, provider)
     fn = functools.partial(
-        _run_score_pending, provider=provider, model=model, job_ids=ids
+        runs.run_score_pending, provider=provider, model=model, job_ids=ids
     )
     task_id = tasks.start_task(tasks.SCORE_PENDING, len(ids), fn, profile_id=profile_id)
     return StartTaskOut(task_id=task_id)
@@ -408,70 +347,6 @@ async def task_events(request: Request) -> StreamingResponse:
     )
 
 
-# Stage -> progress count for the draft task (drafting/rendering/scoring/done).
-_DRAFT_STAGES = {"drafting": 1, "rendering": 2, "scoring": 3, "done": 3}
-DRAFT_TASK_STEPS = 3
-
-
-def run_generate_draft_task(
-    state: TaskState,
-    *,
-    provider: str,
-    model: str | None,
-    job_id: int,
-    print_base: str | None = None,
-) -> None:
-    """Worker body for a tailored-draft run on the task's own DB session.
-    ``print_base`` is the backend's own base URL, so the PDFs print through the
-    loopback print-HTML endpoint (see ``drafting.generate_draft``)."""
-
-    def _cb(stage: str) -> None:
-        state.done = _DRAFT_STAGES.get(stage, state.done)
-        state.results.append(stage)
-        state.publish()
-
-    with scoring.open_session() as session:
-        job = session.get(JobPosting, job_id)
-        if job is None:
-            raise ValueError(f"job {job_id} not found")
-        drafting.generate_draft(
-            session, provider, job, model=model, progress_cb=_cb, print_base=print_base
-        )
-
-
-def _run_draft_batch(
-    state: TaskState,
-    *,
-    provider: str,
-    model: str | None,
-    job_ids: list[int],
-    print_base: str | None = None,
-) -> None:
-    """Worker body: draft each job in turn on the task's own DB session, advancing
-    progress one step per job. One job's failure is recorded and the batch keeps
-    going, matching how score-pending tolerates a bad job."""
-    with scoring.open_session() as session:
-        for job_id in job_ids:
-            job = session.get(JobPosting, job_id)
-            title = job.title if job is not None else f"job {job_id}"
-            try:
-                if job is None:
-                    raise ValueError("job not found")
-                drafting.generate_draft(
-                    session, provider, job, model=model, print_base=print_base
-                )
-                state.results.append(f"{job_id}  drafted  {title}")
-            except Exception as exc:  # noqa: BLE001 - one bad job shouldn't kill the batch
-                # A failed commit leaves the shared Session inactive; roll back so
-                # the next job doesn't fail with PendingRollbackError.
-                session.rollback()
-                state.errors.append(f"{job_id}: {exc}")
-                state.results.append(f"{job_id}  ERROR  {title}")
-            finally:
-                state.done += 1
-                state.publish()
-
-
 @router.post("/draft-batch", response_model=StartTaskOut)
 def start_draft_batch(
     body: DraftBatchIn,
@@ -488,9 +363,9 @@ def start_draft_batch(
     if not ids:
         raise HTTPException(400, "no valid jobs to draft")
 
-    model = generation_model(session, provider)
+    model = models.generation_model(session, provider)
     fn = functools.partial(
-        _run_draft_batch,
+        runs.run_draft_batch,
         provider=provider,
         model=model,
         job_ids=ids,
@@ -507,7 +382,7 @@ def suggest_roles_endpoint(
     session: Session = Depends(get_session),
     provider: str = Depends(require_ai_ready),
 ) -> SearchProfileOut:
-    model = generation_model(session, provider)
+    model = models.generation_model(session, provider)
     try:
         profile = suggest.suggest_roles(session, provider, model=model)
     except (HTTPException, OperationalError):
