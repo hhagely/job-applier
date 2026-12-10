@@ -2,35 +2,29 @@
 	import { onDestroy, onMount } from 'svelte';
 	import { browser } from '$app/environment';
 	import { enhance } from '$app/forms';
-	import { afterNavigate, goto, invalidateAll } from '$app/navigation';
+	import { afterNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import {
-		APPLICATION_STATUSES,
-		statusLabel,
-		type ApplicationStatus,
-		type Job,
-		type StatusFacet
-	} from '$lib/api';
+	import type { StatusFacet } from '$lib/api';
 	import { createTaskRunner } from '$lib/taskRunner.svelte';
-	import { defaultFollowupDate } from '$lib/date';
 	import { draftCart } from '$lib/draftCart.svelte';
-	import { isUsedForUnemployment } from '$lib/jobFilters';
 	import {
 		filterAndSort,
 		loadFilters,
 		parseQueryParam,
 		QUEUE_QUERY_MAX,
 		saveFilters,
+		toggleIn,
 		type SortKey,
 		type UnempFilter
 	} from '$lib/queueFilters';
 	import ConfirmDialog from '$lib/ConfirmDialog.svelte';
 	import JobDetailPane from '$lib/JobDetailPane.svelte';
 	import JobListRow from '$lib/JobListRow.svelte';
+	import QueueActionBar from '$lib/queue/QueueActionBar.svelte';
+	import QueueFacets from '$lib/queue/QueueFacets.svelte';
 	import ScoreProgress from '$lib/ScoreProgress.svelte';
 	import Icon from '$lib/Icon.svelte';
-	import { sourceInfo, type Ease } from '$lib/sources';
-	import { toast } from '$lib/toast.svelte';
+	import type { Ease } from '$lib/sources';
 	import ProfileTag from '$lib/ProfileTag.svelte';
 	import type { PageData } from './$types';
 
@@ -43,32 +37,12 @@
 	// on the Dashboard).
 	const hasProvider = $derived(Boolean(data.aiProvider));
 
-	const EASE_FILTERS: { key: Ease; label: string }[] = [
-		{ key: 'easy', label: 'easy' },
-		{ key: 'med', label: 'medium' },
-		{ key: 'hard', label: 'hard' }
-	];
-
-	// Derived from the status list in api.ts so a new status shows up here too.
-	// "none" (no application row) leads, labelled "unset".
-	const STATUS_FILTERS: { key: StatusFacet; label: string }[] = [
-		{ key: 'none', label: 'unset' },
-		...APPLICATION_STATUSES.map((key) => ({ key, label: statusLabel(key) }))
-	];
-
-	// Every status but the default "new" is a bulk target.
-	const BULK_STATUSES: ApplicationStatus[] = APPLICATION_STATUSES.filter((s) => s !== 'new');
-
 	let sortBy = $state<SortKey>('score-desc');
 	let activeEases = $state<Set<Ease>>(new Set());
 	let activeSources = $state<Set<string>>(new Set());
 	let unscoredOnly = $state(false);
 	let minScoreInput = $state('');
 
-	const UNEMP_FILTERS: { key: UnempFilter; label: string }[] = [
-		{ key: 'used', label: 'used' },
-		{ key: 'unused', label: 'not used' }
-	];
 	let activeUnemp = $state<Set<UnempFilter>>(new Set());
 
 	let filtersLoaded = $state(false);
@@ -99,15 +73,6 @@
 	});
 
 	let selected = $state<Set<number>>(new Set());
-	let bulkStatus = $state<ApplicationStatus>('interested');
-	let submitting = $state(false);
-
-	// Fallback for a bulk action that fails without a reason. Same reasoning as
-	// StatusTrackingCard: this page never renders `form.error`, so a rejected
-	// bulk apply was completely silent — the button just went back to "Apply"
-	// with the selection intact, which reads as "the app ignored my click"
-	// rather than "the database is busy, try again".
-	const BULK_FAILED = 'Could not apply that to the selected jobs.';
 	let copied = $state(false);
 	let copyTimer: ReturnType<typeof setTimeout> | null = null;
 	let selectedId = $state<number | null>(null);
@@ -136,13 +101,6 @@
 		} catch {
 			/* insecure context */
 		}
-	}
-
-	function toggleIn<T>(set: Set<T>, key: T): Set<T> {
-		const next = new Set(set);
-		if (next.has(key)) next.delete(key);
-		else next.add(key);
-		return next;
 	}
 
 	function clearFilters() {
@@ -309,30 +267,6 @@
 	}
 
 	const selectedCount = $derived(selected.size);
-
-	// Whole-queue totals from /api/jobs/status-counts, NOT a count of the loaded
-	// rows — a chip reading "applied 4" above a list of 52 was the original bug.
-	function statusCount(key: StatusFacet): number {
-		return data.statusCounts?.counts[key] ?? 0;
-	}
-	function easeCount(key: Ease): number {
-		return data.jobs.filter((j) => sourceInfo(j.source).ease === key).length;
-	}
-	function sourceCount(key: string): number {
-		return data.jobs.filter((j) => j.source === key).length;
-	}
-	function unempCount(key: UnempFilter): number {
-		return data.jobs.filter((j) => isUsedForUnemployment(j) === (key === 'used')).length;
-	}
-
-	// Only offer source facets that actually appear in the current queue — plus any
-	// still-active one, so a persisted filter for a source that has dropped out of
-	// the queue stays visible (and unsettable) instead of silently emptying the list.
-	const SOURCE_FILTERS = $derived(
-		[...new Set([...data.jobs.map((j) => j.source), ...activeSources])].sort()
-	);
-
-	let followupDate = $state<string>(defaultFollowupDate());
 
 	function toggleDuplicates() {
 		const url = new URL(page.url);
@@ -545,50 +479,15 @@
 			</div>
 
 			{#if !isManual}
-				<div class="toolbar-row">
-					<span class="lbl">Ease</span>
-					{#each EASE_FILTERS as f (f.key)}
-						{@const n = easeCount(f.key)}
-						<!-- Keep an active facet visible even at count 0. A persisted filter
-						     whose chip is hidden is a ghost: it still empties the list but the
-						     user has no way to see or unset it. -->
-						{#if n > 0 || activeEases.has(f.key)}
-							<button class="chip" aria-pressed={activeEases.has(f.key)} onclick={() => (activeEases = toggleIn(activeEases, f.key))}>
-								{f.label} <span class="c-n">{n}</span>
-							</button>
-						{/if}
-					{/each}
-				</div>
-				<div class="toolbar-row">
-					<span class="lbl">Source</span>
-					{#each SOURCE_FILTERS as key (key)}
-						{@const n = sourceCount(key)}
-						{#if n > 0 || activeSources.has(key)}
-							<button class="chip" aria-pressed={activeSources.has(key)} onclick={() => (activeSources = toggleIn(activeSources, key))}>
-								{sourceInfo(key).label} <span class="c-n">{n}</span>
-							</button>
-						{/if}
-					{/each}
-				</div>
-				<div class="toolbar-row">
-					<span class="lbl">Status</span>
-					{#each STATUS_FILTERS as f (f.key)}
-						{@const n = statusCount(f.key)}
-						{#if n > 0 || selectedStatuses.has(f.key)}
-							<button class="chip" aria-pressed={selectedStatuses.has(f.key)} onclick={() => toggleStatus(f.key)}>
-								{f.label} <span class="c-n">{n}</span>
-							</button>
-						{/if}
-					{/each}
-				</div>
-				<div class="toolbar-row">
-					<span class="lbl">Unemp.</span>
-					{#each UNEMP_FILTERS as f (f.key)}
-						<button class="chip" aria-pressed={activeUnemp.has(f.key)} onclick={() => (activeUnemp = toggleIn(activeUnemp, f.key))}>
-							{f.label} <span class="c-n">{unempCount(f.key)}</span>
-						</button>
-					{/each}
-				</div>
+				<QueueFacets
+					jobs={data.jobs}
+					statusCounts={data.statusCounts?.counts}
+					{selectedStatuses}
+					onToggleStatus={toggleStatus}
+					bind:activeEases
+					bind:activeSources
+					bind:activeUnemp
+				/>
 			{/if}
 		</div>
 
@@ -678,52 +577,15 @@
 </ConfirmDialog>
 
 {#if selectedCount > 0}
-	<form
-		method="POST"
-		action="?/bulkStatus"
-		class="floater action-bar"
-		use:enhance={() => {
-			submitting = true;
-			return async ({ result, update }) => {
-				submitting = false;
-				if (result.type === 'success') {
-					selected = new Set();
-					await invalidateAll();
-				} else if (result.type === 'failure') {
-					const err = result.data?.error;
-					toast(typeof err === 'string' && err ? err : BULK_FAILED);
-				} else if (result.type === 'error') {
-					toast(result.error instanceof Error ? result.error.message : BULK_FAILED);
-				}
-				await update({ reset: false });
-			};
-		}}
-	>
-		<span class="action-count">{selectedCount} selected</span>
-		{#each [...selected] as id (id)}<input type="hidden" name="ids" value={id} />{/each}
-		<label class="action-status">
-			Status
-			<select class="mini-input" name="status" bind:value={bulkStatus}>
-				{#each BULK_STATUSES as s (s)}<option value={s}>{statusLabel(s)}</option>{/each}
-			</select>
-		</label>
-		{#if bulkStatus === 'applied'}
-			<label class="action-status">
-				Follow up
-				<input class="mini-input" type="date" name="next_followup_at" bind:value={followupDate} />
-			</label>
-		{/if}
-		<button type="submit" class="btn sm primary" disabled={submitting}>{submitting ? 'Applying…' : 'Apply'}</button>
-		<span class="action-sep" aria-hidden="true"></span>
-		<button type="submit" formaction="?/bulkUnemployment" name="used" value="true" class="btn sm" disabled={submitting} title="Mark selected as used for an unemployment claim">✓ Unemployment</button>
-		<button type="submit" formaction="?/bulkUnemployment" name="used" value="false" class="btn sm ghost" disabled={submitting} title="Clear the unemployment flag on selected">Unmark</button>
-		<span class="action-sep" aria-hidden="true"></span>
-		<button type="button" class="btn sm" onclick={toggleSelectedInDraftCart} title={allSelectedInCart ? 'Remove the selected jobs from the draft list' : 'Add the selected jobs to the draft list'}>
-			<Icon name="doc" size={13} stroke={2} /> {allSelectedInCart ? 'Remove from draft list' : 'Add to draft list'}
-		</button>
-		<button type="button" class="btn sm" onclick={copySelectedIds}>{copied ? 'Copied!' : 'Copy IDs'}</button>
-		<button type="button" class="btn sm ghost" onclick={clearSelection}>Clear</button>
-	</form>
+	<QueueActionBar
+		selectedIds={[...selected]}
+		{allSelectedInCart}
+		{copied}
+		onApplied={() => (selected = new Set())}
+		onToggleDraftCart={toggleSelectedInDraftCart}
+		onCopy={copySelectedIds}
+		onClear={clearSelection}
+	/>
 {/if}
 
 <style>
@@ -760,15 +622,6 @@
 		align-items: center;
 		gap: 9px;
 		flex-wrap: wrap;
-	}
-	.toolbar-row .lbl {
-		font-size: 11px;
-		font-weight: 640;
-		letter-spacing: 0.05em;
-		text-transform: uppercase;
-		color: var(--faint);
-		width: 52px;
-		flex: none;
 	}
 	.qtabs {
 		display: flex;
@@ -849,41 +702,4 @@
 		font-size: 12.5px;
 	}
 
-	/* floating bottom bars (above the 27px status bar) */
-	.floater {
-		position: fixed;
-		left: 50%;
-		transform: translateX(-50%);
-		bottom: 2.5rem;
-		display: flex;
-		align-items: center;
-		gap: 0.7rem;
-		padding: 0.55rem 0.85rem;
-		background: var(--surface);
-		border: 1px solid var(--border-2);
-		border-radius: 12px;
-		box-shadow: var(--shadow);
-		font-size: 12.5px;
-		z-index: 40;
-		max-width: 92vw;
-	}
-	.action-bar {
-		border-color: var(--accent);
-		flex-wrap: wrap;
-	}
-	.action-count {
-		color: var(--accent);
-		font-weight: 600;
-	}
-	.action-status {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.4rem;
-		color: var(--muted);
-	}
-	.action-sep {
-		width: 1px;
-		align-self: stretch;
-		background: var(--border);
-	}
 </style>
