@@ -6,6 +6,7 @@
 	// ?/setUnemployment, ?/setNotes actions that read the target from the hidden
 	// `job_id` field — the /jobs/[id] actions ignore it and use the route param.
 	// Refresh-after-change is delegated to `onChange` (each host owns its data).
+	import { untrack } from 'svelte';
 	import { enhance } from '$app/forms';
 	import {
 		APPLICATION_STATUSES,
@@ -35,21 +36,25 @@
 
 	const usedUnemp = $derived(application?.used_for_unemployment ?? false);
 
-	let pendingStatus = $state<ApplicationStatus>('new');
-	let followupInput = $state<string>('');
+	function initialFollowup(): string {
+		const existing = application?.next_followup_at;
+		return existing ? calendarDay(existing) : defaultFollowupDate();
+	}
 
-	// Seed the editable fields from the application, but only when the *job*
-	// changes — not on every data refresh, so an in-progress edit isn't clobbered
-	// when a sibling form triggers a reload.
-	let seededFor = -1;
+	// Seeded at creation as well as in the effect below: effects don't run during
+	// server rendering, so seeding only there painted "new" until hydration.
+	let pendingStatus = $state<ApplicationStatus>(untrack(() => application?.status ?? 'new'));
+	let followupInput = $state<string>(untrack(initialFollowup));
+
+	// Re-seed the editable fields when the *job* changes — not on every data
+	// refresh, so an in-progress edit isn't clobbered when a sibling form
+	// triggers a reload.
+	let seededFor = untrack(() => jobId);
 	$effect(() => {
 		if (jobId === seededFor) return;
 		seededFor = jobId;
 		pendingStatus = application?.status ?? 'new';
-		const existing = application?.next_followup_at;
-		followupInput = existing
-			? calendarDay(existing)
-			: defaultFollowupDate();
+		followupInput = initialFollowup();
 	});
 
 	const SAVE_FAILED = 'Could not save that change.';
