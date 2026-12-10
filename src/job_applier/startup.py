@@ -6,6 +6,7 @@ so two processes starting on one data dir take turns instead of racing."""
 
 from __future__ import annotations
 
+import errno
 import os
 import sys
 import time
@@ -21,6 +22,12 @@ LOCK_NAME = ".startup.lock"
 # file, before the shell gives up with its generic "did not become healthy" dialog.
 LOCK_TIMEOUT_SECONDS = 25.0
 _POLL_SECONDS = 0.1
+# What msvcrt.locking raises when another process holds the byte range. Any other
+# OSError is a real failure (bad descriptor, I/O error on a network or synced data
+# dir) and must surface as itself, not as a wait that ends blaming another process.
+_WIN_CONTENTION_ERRNOS = frozenset(
+    {errno.EACCES, errno.EDEADLK, getattr(errno, "EDEADLOCK", errno.EDEADLK)}
+)
 
 
 class StartupLockTimeout(RuntimeError):
@@ -28,15 +35,21 @@ class StartupLockTimeout(RuntimeError):
 
 
 def _try_lock(fd: int) -> bool:
-    """Take an exclusive, non-blocking lock on ``fd``; False if it's held."""
+    """Take an exclusive, non-blocking lock on ``fd``; False if it's held.
+
+    Raises:
+        OSError: locking failed for a reason other than another holder.
+    """
     if sys.platform == "win32":
         import msvcrt
 
         os.lseek(fd, 0, os.SEEK_SET)
         try:
             msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
-        except OSError:
-            return False
+        except OSError as exc:
+            if exc.errno in _WIN_CONTENTION_ERRNOS:
+                return False
+            raise
         return True
     import fcntl
 
@@ -69,6 +82,8 @@ def data_dir_lock(timeout: float = LOCK_TIMEOUT_SECONDS) -> Iterator[None]:
 
     Raises:
         StartupLockTimeout: the lock was still held after ``timeout`` seconds.
+        OSError: the lock file couldn't be opened or locked for a reason other
+            than another holder.
     """
     data_dir = Path(settings.data_dir)
     data_dir.mkdir(parents=True, exist_ok=True)
