@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import { api, getApiBase, type Provider } from '$lib/api';
+	import { enhance } from '$app/forms';
+	import type { SubmitFunction } from '@sveltejs/kit';
+	import type { Provider, Resume } from '$lib/api';
 	import ProviderList from '$lib/ProviderList.svelte';
 	import { taskStream } from '$lib/taskStream.svelte';
 	import { US_STATES } from '$lib/usStates';
@@ -8,9 +10,29 @@
 
 	let { data }: { data: PageData } = $props();
 
-	// Browser-side base (window.__API_BASE__), which can differ from the server base
-	// in the packaged app. All wizard mutations are client-side fetches.
-	const base = () => getApiBase();
+	// Every wizard mutation is a form action in +page.server.ts. The handlers below
+	// apply each result to the wizard's own state instead of re-running the loader,
+	// so a step's progress (and the step itself) survives the submit.
+	function wizardAction(opts: {
+		errorKey: string;
+		busy?: (b: boolean) => void;
+		onOk: (data: Record<string, unknown>) => void;
+		onError: (message: string) => void;
+	}): SubmitFunction {
+		return () => {
+			opts.busy?.(true);
+			return async ({ result }) => {
+				opts.busy?.(false);
+				if (result.type === 'success') {
+					opts.onOk(result.data ?? {});
+				} else if (result.type === 'failure') {
+					opts.onError(String(result.data?.[opts.errorKey] ?? 'Something went wrong.'));
+				} else if (result.type === 'error') {
+					opts.onError(result.error instanceof Error ? result.error.message : String(result.error));
+				}
+			};
+		};
+	}
 
 	const STEPS = ['AI provider', 'Resume', 'Fetch jobs'] as const;
 	let step = $state(1);
@@ -30,40 +52,31 @@
 	let savingProvider = $state(false);
 	let providerErr = $state('');
 
-	async function saveProvider() {
-		if (!chosen) return;
-		savingProvider = true;
-		providerErr = '';
-		try {
-			await api.selectProvider(fetch, base(), chosen, chosen === 'ollama' ? model : undefined);
-			step = 2;
-		} catch (e) {
-			providerErr = e instanceof Error ? e.message : String(e);
-		} finally {
-			savingProvider = false;
-		}
-	}
+	const saveProvider = wizardAction({
+		errorKey: 'providerError',
+		busy: (b) => {
+			savingProvider = b;
+			if (b) providerErr = '';
+		},
+		onOk: () => (step = 2),
+		onError: (m) => (providerErr = m)
+	});
 
 	// --- Step 2: Resume -------------------------------------------------------
-	let resume = $state(untrack(() => data.resume));
+	let resume = $state<Resume | null>(untrack(() => data.resume));
 	let uploading = $state(false);
 	let resumeErr = $state('');
 	let fileInput = $state<HTMLInputElement | null>(null);
 
-	async function uploadResume(e: Event) {
-		const input = e.currentTarget as HTMLInputElement;
-		const file = input.files?.[0];
-		if (!file) return;
-		uploading = true;
-		resumeErr = '';
-		try {
-			resume = await api.uploadResume(fetch, base(), file);
-		} catch (err) {
-			resumeErr = err instanceof Error ? err.message : String(err);
-		} finally {
-			uploading = false;
-		}
-	}
+	const uploadResume = wizardAction({
+		errorKey: 'resumeError',
+		busy: (b) => {
+			uploading = b;
+			if (b) resumeErr = '';
+		},
+		onOk: (d) => (resume = d.resume as Resume),
+		onError: (m) => (resumeErr = m)
+	});
 
 	// --- Step 3: Fetch jobs ---------------------------------------------------
 	// Optional home state — set before the first ingest so state-restricted
@@ -74,28 +87,18 @@
 	let stateSaved = $state(false);
 	let stateErr = $state('');
 
-	async function saveHomeState() {
-		stateSaving = true;
-		stateSaved = false;
-		stateErr = '';
-		try {
-			const cur = await api.getSearchProfile(fetch, base());
-			await api.saveSearchProfile(fetch, base(), {
-				role_titles: cur.role_titles,
-				title_terms: cur.title_terms,
-				seniority_terms: cur.seniority_terms,
-				required_tech: cur.required_tech,
-				excluded_tech: cur.excluded_tech,
-				extracted_skills: cur.extracted_skills,
-				home_state: home_state || null
-			});
-			stateSaved = true;
-		} catch (e) {
-			stateErr = e instanceof Error ? e.message : String(e);
-		} finally {
-			stateSaving = false;
-		}
-	}
+	const saveHomeState = wizardAction({
+		errorKey: 'stateError',
+		busy: (b) => {
+			stateSaving = b;
+			if (b) {
+				stateSaved = false;
+				stateErr = '';
+			}
+		},
+		onOk: () => (stateSaved = true),
+		onError: (m) => (stateErr = m)
+	});
 
 	let ingestState = $state<'idle' | 'running' | 'done' | 'error'>('idle');
 	let ingestProgress = $state({ done: 0, total: 0 });
@@ -103,20 +106,21 @@
 	let ingestErr = $state('');
 	let ingestTaskId = $state<string | null>(null);
 
-	async function fetchJobs() {
-		ingestState = 'running';
-		ingestErr = '';
-		try {
-			const { task_id } = await api.startIngest(fetch, base());
-			// Event-driven: hand the id to the shared stream and react below. The
-			// root layout already holds one EventSource for all task progress, so
-			// there's no poll loop here.
-			ingestTaskId = task_id;
-		} catch (e) {
-			ingestErr = e instanceof Error ? e.message : String(e);
+	// Event-driven: the action hands back the task id, and the $effect below reads
+	// its progress from the shared stream the root layout already holds open.
+	const fetchJobs = wizardAction({
+		errorKey: 'ingestError',
+		busy: (b) => {
+			if (!b) return;
+			ingestState = 'running';
+			ingestErr = '';
+		},
+		onOk: (d) => (ingestTaskId = String(d.task_id)),
+		onError: (m) => {
+			ingestErr = m;
 			ingestState = 'error';
 		}
-	}
+	});
 
 	// Drive the wizard's ingest UI off the shared event stream, keyed by the id we
 	// started, so per-source progress and the terminal state arrive as pushes.
@@ -170,21 +174,24 @@
 				{:else}
 					<ProviderList {providers} {anyAvailable} bind:chosen />
 
-					{#if chosen === 'ollama'}
-						<div class="field" style="max-width:280px;margin-bottom:12px">
-							<span>Model</span>
-							<input class="input" type="text" bind:value={model} placeholder="llama3.1" />
+					<form method="POST" action="?/selectProvider" use:enhance={saveProvider}>
+						<input type="hidden" name="provider" value={chosen} />
+						{#if chosen === 'ollama'}
+							<div class="field" style="max-width:280px;margin-bottom:12px">
+								<span>Model</span>
+								<input class="input" type="text" name="model" bind:value={model} placeholder="llama3.1" />
+							</div>
+						{/if}
+
+						{#if providerErr}<p class="err-text">{providerErr}</p>{/if}
+
+						<div class="ob-actions">
+							<button type="button" class="btn" onclick={() => (step = 2)}>Skip this step</button>
+							<button type="submit" class="btn primary" disabled={!chosen || savingProvider}>
+								{savingProvider ? 'Saving…' : 'Save & continue'}
+							</button>
 						</div>
-					{/if}
-
-					{#if providerErr}<p class="err-text">{providerErr}</p>{/if}
-
-					<div class="ob-actions">
-						<button type="button" class="btn" onclick={() => (step = 2)}>Skip this step</button>
-						<button type="button" class="btn primary" disabled={!chosen || savingProvider} onclick={saveProvider}>
-							{savingProvider ? 'Saving…' : 'Save & continue'}
-						</button>
-					</div>
+					</form>
 				{/if}
 			{:else if step === 2}
 				<p class="muted step-lead">
@@ -199,7 +206,13 @@
 					</div>
 				{/if}
 
-				<div class="upload-drop">
+				<form
+					class="upload-drop"
+					method="POST"
+					action="?/uploadResume"
+					enctype="multipart/form-data"
+					use:enhance={uploadResume}
+				>
 					<div style="flex:1">
 						<div style="font-weight:600;font-size:13px">
 							{resume ? 'Replace resume PDF' : 'Choose your resume PDF'}
@@ -209,14 +222,15 @@
 					<input
 						bind:this={fileInput}
 						type="file"
+						name="file"
 						accept="application/pdf,.pdf"
-						onchange={uploadResume}
+						onchange={(e) => e.currentTarget.files?.length && e.currentTarget.form?.requestSubmit()}
 						style="display:none"
 					/>
 					<button type="button" class="btn" onclick={() => fileInput?.click()} disabled={uploading}>
 						{uploading ? 'Uploading…' : 'Choose file'}
 					</button>
-				</div>
+				</form>
 
 				{#if resumeErr}<p class="err-text" style="margin-top:10px">{resumeErr}</p>{/if}
 
@@ -231,13 +245,19 @@
 					pass your criteria are saved. This needs no AI provider — just a network connection.
 				</p>
 
-				<div class="field state-field">
+				<form
+					class="field state-field"
+					method="POST"
+					action="?/saveHomeState"
+					use:enhance={saveHomeState}
+				>
 					<span>State of residence <span class="opt">(optional)</span></span>
 					<select
 						class="input state-select"
+						name="home_state"
 						aria-label="State of residence"
 						bind:value={home_state}
-						onchange={saveHomeState}
+						onchange={(e) => e.currentTarget.form?.requestSubmit()}
 					>
 						<option value="">— Not set (don't filter by state) —</option>
 						{#each US_STATES as st (st)}
@@ -252,12 +272,12 @@
 						{#if stateSaving}<span class="muted"> · Saving…</span>{:else if stateSaved}<span class="saved"> · Saved</span>{/if}
 					</small>
 					{#if stateErr}<span class="err-text">{stateErr}</span>{/if}
-				</div>
+				</form>
 
 				{#if ingestState === 'idle'}
-					<div class="ob-actions">
-						<button type="button" class="btn primary" onclick={fetchJobs}>Fetch jobs now</button>
-					</div>
+					<form method="POST" action="?/startIngest" class="ob-actions" use:enhance={fetchJobs}>
+						<button type="submit" class="btn primary">Fetch jobs now</button>
+					</form>
 				{:else if ingestState === 'running'}
 					<div class="banner info">
 						Fetching… {ingestProgress.done}/{ingestProgress.total} sources
@@ -268,9 +288,9 @@
 					</div>
 				{:else}
 					<p class="err-text">Ingest failed: {ingestErr}</p>
-					<div class="ob-actions">
-						<button type="button" class="btn" onclick={fetchJobs}>Retry</button>
-					</div>
+					<form method="POST" action="?/startIngest" class="ob-actions" use:enhance={fetchJobs}>
+						<button type="submit" class="btn">Retry</button>
+					</form>
 				{/if}
 
 				<form method="POST" action="?/dismiss" class="ob-actions">
