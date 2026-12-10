@@ -22,7 +22,7 @@ from collections.abc import Iterable
 
 import httpx
 
-from job_applier.sources.base import RawJob, fetch_boards, looks_remote
+from job_applier.sources.base import BoardSource, RawJob, looks_remote
 
 log = logging.getLogger(__name__)
 
@@ -43,17 +43,11 @@ def is_sample_board(postings: list) -> bool:
     )
 
 
-class PinpointSource:
+class PinpointSource(BoardSource):
     name = "pinpoint"
 
-    def __init__(self, company_slugs: list[str]) -> None:
-        self.company_slugs = company_slugs
-
-    def fetch(self) -> Iterable[RawJob]:
-        with httpx.Client(timeout=30.0, follow_redirects=True) as client:
-            yield from fetch_boards(
-                self.company_slugs, lambda slug: _fetch_board(client, slug), source=self.name
-            )
+    def fetch_board(self, client: httpx.Client, slug: str) -> Iterable[RawJob]:
+        return _fetch_board(client, slug)
 
 
 def _fetch_board(client: httpx.Client, slug: str) -> Iterable[RawJob]:

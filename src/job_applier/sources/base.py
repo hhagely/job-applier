@@ -15,6 +15,8 @@ from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from itertools import islice
 from typing import Protocol, TypeVar
 
+import httpx
+
 from job_applier.contracts import (
     RawJob,
     parse_date_multi,
@@ -25,6 +27,7 @@ from job_applier.contracts import (
 
 __all__ = [
     "BOARD_WORKERS",
+    "BoardSource",
     "RawJob",
     "SourceAdapter",
     "TITLE_GATE",
@@ -113,3 +116,30 @@ class SourceAdapter(Protocol):
     name: str
 
     def fetch(self) -> Iterable[RawJob]: ...
+
+
+class BoardSource:
+    """A per-company source whose slugs each name one board, fetched concurrently
+    over one shared HTTP client by ``fetch_boards``.
+
+    A subclass sets ``name`` (and ``timeout`` when its boards are slow) and
+    implements ``fetch_board``, which runs on a worker thread and so must not touch
+    the DB.
+    """
+
+    name: str
+    timeout: float = 30.0
+
+    def __init__(self, company_slugs: list[str]) -> None:
+        self.company_slugs = company_slugs
+
+    def fetch(self) -> Iterable[RawJob]:
+        with httpx.Client(timeout=self.timeout, follow_redirects=True) as client:
+            yield from fetch_boards(
+                self.company_slugs,
+                lambda slug: self.fetch_board(client, slug),
+                source=self.name,
+            )
+
+    def fetch_board(self, client: httpx.Client, slug: str) -> Iterable[RawJob]:
+        raise NotImplementedError
