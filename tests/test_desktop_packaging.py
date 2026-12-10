@@ -46,3 +46,22 @@ def test_every_shell_module_is_packaged():
 def test_every_shell_module_restarts_electronmon():
     package = json.loads((_DESKTOP / "package.json").read_text(encoding="utf-8"))
     assert _shell_modules() - set(package["electronmon"]["patterns"]) == set()
+
+
+def test_loopback_urls_and_dev_paths_are_defined_once():
+    """The web server's ORIGIN must match the URL the window loads (SvelteKit's
+    CSRF check), and the backend and web server must agree on dev vs packaged, so
+    each value comes from one module: the loopback host from util.js, isDev and
+    repoRoot from paths.js."""
+    owners = {
+        re.compile(r"127\.0\.0\.1"): "util.js",
+        re.compile(r"\b(?:const|let|var)\s+(?:isDev|repoRoot)\b"): "paths.js",
+    }
+    for pattern, owner in owners.items():
+        offenders = {
+            name
+            for name in _shell_modules()
+            if name != owner
+            and pattern.search((_DESKTOP / name).read_text(encoding="utf-8"))
+        }
+        assert offenders == set(), f"{pattern.pattern} outside {owner}: {offenders}"

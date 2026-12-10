@@ -33,6 +33,7 @@
 			"backend-log.js",
 			"ipc.js",
 			"links.js",
+			"paths.js",
 			"pdf.js",
 			"updater.js",
 			"util.js",

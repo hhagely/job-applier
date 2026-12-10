@@ -1,19 +1,19 @@
 // The SvelteKit adapter-node handler, served in-process on Electron's Node.
 
-const { app } = require('electron');
 const http = require('node:http');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-
-const isDev = !app.isPackaged;
-const repoRoot = path.join(__dirname, '..');
+const { isDev, repoRoot } = require('./paths');
+const { listenLoopback, loopbackUrl } = require('./util');
 
 let webServer = null;
 
 async function startWebServer(webPort, apiBase) {
 	// adapter-node reads these at import time / per request.
 	process.env.JOB_APPLIER_API_BASE = apiBase;
-	process.env.ORIGIN = `http://127.0.0.1:${webPort}`;
+	// Must match the URL main.js loads (both come from loopbackUrl), or SvelteKit's
+	// CSRF check rejects every form action.
+	process.env.ORIGIN = loopbackUrl(webPort);
 	process.env.PORT = String(webPort);
 	// adapter-node rejects request bodies over 512K by default, which 413s any
 	// resume PDF bigger than that before the upload action runs. Keep this above
@@ -32,7 +32,7 @@ async function startWebServer(webPort, apiBase) {
 			res.end('Not found');
 		})
 	);
-	await new Promise((resolve) => webServer.listen(webPort, '127.0.0.1', resolve));
+	await listenLoopback(webServer, webPort);
 }
 
 function stopWebServer() {

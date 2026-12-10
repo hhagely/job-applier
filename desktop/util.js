@@ -1,6 +1,6 @@
-// Small helpers shared by the shell's modules: loopback ports, the login
-// shell's PATH, and waiting for the backend's health check. Plain Node, no
-// Electron state.
+// Small helpers shared by the shell's modules: the loopback host and its URLs,
+// ports, the login shell's PATH, and waiting for the backend's health check.
+// Plain Node, no Electron state.
 
 const { execSync } = require('node:child_process');
 const http = require('node:http');
@@ -8,12 +8,32 @@ const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 
+// Every server the shell starts (web, PDF service, backend) binds here, and the
+// web server's ORIGIN must match the URL the window loads, or SvelteKit's CSRF
+// origin check rejects form actions. Build every such URL with loopbackUrl().
+const LOOPBACK_HOST = '127.0.0.1';
+
+function loopbackUrl(port) {
+	return `http://${LOOPBACK_HOST}:${port}`;
+}
+
+// Start `server` listening on the loopback host; resolves once it's bound.
+function listenLoopback(server, port) {
+	return new Promise((resolve, reject) => {
+		server.once('error', reject);
+		server.listen(port, LOOPBACK_HOST, () => {
+			server.off('error', reject);
+			resolve();
+		});
+	});
+}
+
 function freePort() {
 	return new Promise((resolve, reject) => {
 		const srv = net.createServer();
 		srv.unref();
 		srv.on('error', reject);
-		srv.listen(0, '127.0.0.1', () => {
+		srv.listen(0, LOOPBACK_HOST, () => {
 			const { port } = srv.address();
 			srv.close(() => resolve(port));
 		});
@@ -30,7 +50,7 @@ function pickWebPort(preferred) {
 	return new Promise((resolve) => {
 		const probe = net.createServer();
 		probe.once('error', () => resolve(freePort()));
-		probe.listen(preferred, '127.0.0.1', () => probe.close(() => resolve(preferred)));
+		probe.listen(preferred, LOOPBACK_HOST, () => probe.close(() => resolve(preferred)));
 	});
 }
 
@@ -83,4 +103,13 @@ function waitForHealth(base, timeoutMs = 30000) {
 	});
 }
 
-module.exports = { freePort, PREFERRED_WEB_PORT, pickWebPort, resolveShellPath, waitForHealth };
+module.exports = {
+	freePort,
+	listenLoopback,
+	LOOPBACK_HOST,
+	loopbackUrl,
+	PREFERRED_WEB_PORT,
+	pickWebPort,
+	resolveShellPath,
+	waitForHealth
+};

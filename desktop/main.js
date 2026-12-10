@@ -15,7 +15,13 @@ const { registerBackupIpc, registerWindowIpc } = require('./ipc');
 const { registerExternalLinks } = require('./links');
 const { startPdfService, stopPdfService } = require('./pdf');
 const { initAutoUpdater, registerUpdaterIpc } = require('./updater');
-const { freePort, pickWebPort, PREFERRED_WEB_PORT, waitForHealth } = require('./util');
+const {
+	freePort,
+	loopbackUrl,
+	pickWebPort,
+	PREFERRED_WEB_PORT,
+	waitForHealth
+} = require('./util');
 const { startWebServer, stopWebServer } = require('./web-server');
 
 let mainWindow = null;
@@ -57,7 +63,7 @@ async function boot() {
 		apiBase = externalApiBase;
 	} else {
 		const apiPort = await freePort();
-		apiBase = `http://127.0.0.1:${apiPort}`;
+		apiBase = loopbackUrl(apiPort);
 		const pdfBase = await startPdfService();
 		startBackend(apiPort, pdfBase);
 	}
@@ -75,7 +81,7 @@ async function boot() {
 	} else {
 		const webPort = await pickWebPort(PREFERRED_WEB_PORT);
 		await startWebServer(webPort, apiBase);
-		loadUrl = `http://127.0.0.1:${webPort}`;
+		loadUrl = loopbackUrl(webPort);
 	}
 
 	// Surface the stamped app version (electron reads it from package.json, which
