@@ -18,6 +18,7 @@
 const { app, ipcMain } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const { stopBackend } = require('./backend');
+const { isDev } = require('./paths');
 
 // Last auto-update event pushed to the renderer, cached so a window that loads
 // (or reloads) after an event still gets the current state via `updater:state`.
@@ -74,7 +75,7 @@ function initAutoUpdater() {
 	// electron-updater no-ops in dev ("application is not packed", checkForUpdates
 	// resolves null) because there's no app-update.yml, so the whole flow is
 	// packaged-only; `make electron` dev runs just skip it.
-	if (!app.isPackaged) return;
+	if (isDev) return;
 
 	// autoDownload=false is intentional: the UI's two-phase Download → Restart depends
 	// on it. autoInstallOnAppQuit is the safety net if they quit instead of restarting.
@@ -98,7 +99,7 @@ function initAutoUpdater() {
 
 // Renderer-driven controls. `state`/`check`/`download` are request/response (invoke);
 // `install` is fire-and-forget (the app is about to quit). `check`/`download`/`install`
-// are guarded on app.isPackaged so a browser-dev build or an unpacked run can't reach
+// are guarded on isDev (paths.js) so a browser-dev build or an unpacked run can't reach
 // downloadUpdate/quitAndInstall; `state` needs no guard (it only reads the cache).
 //
 // Rejections are deliberately NOT swallowed here: ipcMain.handle forwards them to the
@@ -109,7 +110,7 @@ function registerUpdaterIpc(mainWindowGetter) {
 	ipcMain.handle('updater:check', async () => {
 		// Not packaged: no listeners are registered, so nothing would ever come back
 		// and the UI would sit on "checking…" forever. Answer synthetically instead.
-		if (!app.isPackaged) {
+		if (isDev) {
 			send('error', { message: 'Updates are only available in the packaged app.' });
 			return lastUpdaterEvent;
 		}
@@ -117,11 +118,11 @@ function registerUpdaterIpc(mainWindowGetter) {
 		return lastUpdaterEvent;
 	});
 	ipcMain.handle('updater:download', async () => {
-		if (!app.isPackaged) throw new Error('Updates are only available in the packaged app.');
+		if (isDev) throw new Error('Updates are only available in the packaged app.');
 		await autoUpdater.downloadUpdate();
 	});
 	ipcMain.on('updater:install', async () => {
-		if (!app.isPackaged) return;
+		if (isDev) return;
 		// quitAndInstall spawns the installer BEFORE app.quit() runs shutdown(), so the
 		// PyInstaller sidecar could still be holding a file lock on resources/backend
 		// inside the install dir while NSIS tries to replace it. Stop it and wait first.
