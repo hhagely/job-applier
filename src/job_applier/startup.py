@@ -1,7 +1,9 @@
-"""Bringing the data dir up to this version: the one sequence both app launch and
-a backup restore run, so a fix-up added for one can't be skipped by the other.
+"""Bringing the data dir up to this version: ``prepare_data`` is the one sequence
+app launch, a backup restore, and the CLI's ``init`` / ``ingest`` all run, so a
+fix-up added for one can't be skipped by the others. ``ensure_schema`` is its
+schema step alone, for the CLI commands that only need the tables.
 
-It runs under ``data_dir_lock``, an OS file lock on ``<data_dir>/.startup.lock``,
+Both run under ``data_dir_lock``, an OS file lock on ``<data_dir>/.startup.lock``,
 so two processes starting on one data dir take turns instead of racing."""
 
 from __future__ import annotations
