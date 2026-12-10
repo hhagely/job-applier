@@ -94,6 +94,14 @@ describe('jobActions("field").setStatus', () => {
 });
 
 describe('jobActions("param").setStatus', () => {
+	it.each(['0', '-3', '1.5', 'abc'])('rejects route id %j without calling the API', async (id) => {
+		const r = (await jobActions('param').setStatus(event({ status: 'applied' }, { id }))) as {
+			status: number;
+		};
+		expect(r.status).toBe(400);
+		expect(api.setStatus).not.toHaveBeenCalled();
+	});
+
 	it('reads the id from the route param', async () => {
 		const actions = jobActions('param');
 		const r = await actions.setStatus(event({ status: 'interested' }, { id: '42' }));
