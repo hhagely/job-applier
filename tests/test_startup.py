@@ -3,6 +3,9 @@ on one fresh data dir don't both create the same table or seed the same rows."""
 
 from __future__ import annotations
 
+import errno
+import os
+import sys
 import threading
 
 import pytest
@@ -130,3 +133,46 @@ def test_lock_is_released_after_a_failed_run(monkeypatch):
         startup.prepare_data()
     with startup.data_dir_lock(timeout=0.3):
         pass
+
+
+class _FakeMsvcrt:
+    LK_NBLCK = 2
+    LK_UNLCK = 0
+
+    def __init__(self, err: int | None) -> None:
+        self.err = err
+
+    def locking(self, fd: int, mode: int, nbytes: int) -> None:
+        if self.err is not None:
+            raise OSError(self.err, os.strerror(self.err))
+
+
+@pytest.fixture
+def _on_windows(monkeypatch, tmp_path):
+    """Run ``_try_lock``'s Windows branch with a fake ``msvcrt``; yields an fd."""
+    monkeypatch.setattr(startup.sys, "platform", "win32")
+    fd = os.open(tmp_path / "lockfile", os.O_RDWR | os.O_CREAT, 0o600)
+    yield fd
+    os.close(fd)
+
+
+def _use_msvcrt(monkeypatch, err: int | None) -> None:
+    monkeypatch.setitem(sys.modules, "msvcrt", _FakeMsvcrt(err))
+
+
+@pytest.mark.parametrize("err", [errno.EACCES, errno.EDEADLK])
+def test_windows_contention_reads_as_held(monkeypatch, _on_windows, err):
+    _use_msvcrt(monkeypatch, err)
+    assert startup._try_lock(_on_windows) is False
+
+
+def test_windows_lock_success(monkeypatch, _on_windows):
+    _use_msvcrt(monkeypatch, None)
+    assert startup._try_lock(_on_windows) is True
+
+
+def test_windows_other_lock_error_propagates(monkeypatch, _on_windows):
+    _use_msvcrt(monkeypatch, errno.EBADF)
+    with pytest.raises(OSError) as info:
+        startup._try_lock(_on_windows)
+    assert info.value.errno == errno.EBADF
