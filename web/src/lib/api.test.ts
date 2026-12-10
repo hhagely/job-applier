@@ -221,3 +221,16 @@ describe('getApiBase', () => {
 		expect(getApiBase()).toBe('');
 	});
 });
+
+describe('api.uploadResume', () => {
+	it("rejects with the API's status and reason", async () => {
+		const fetchFn = vi.fn().mockResolvedValue(
+			new Response(JSON.stringify({ detail: 'PDF required (.pdf extension)' }), { status: 415 })
+		);
+		const err = await api
+			.uploadResume(fetchFn, TEST_BASE, new File(['x'], 'notes.txt'))
+			.catch((e: unknown) => e);
+		expect(err).toMatchObject({ status: 415 });
+		expect(errorReason(err)).toBe('PDF required (.pdf extension)');
+	});
+});

@@ -713,7 +713,9 @@ export const api = {
 		const fd = new FormData();
 		fd.append('file', file, file.name);
 		const res = await fetchFn(`${base}/api/resume`, { method: 'POST', body: fd });
-		if (!res.ok) throw new Error(`upload failed: ${res.status} ${await res.text()}`);
+		// Same error shape as `call` (status + FastAPI's `detail`), so a refused
+		// upload reaches the form as the API's reason and status, not a 500 of raw JSON.
+		if (!res.ok) await throwApiError('/api/resume', res);
 		return res.json() as Promise<Resume>;
 	},
 
