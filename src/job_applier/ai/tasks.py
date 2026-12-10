@@ -6,7 +6,7 @@ A single worker within a lane gives a serialized queue for free — starting a
 second batch while one runs queues it instead of racing.
 
 There are two lanes, because the reason to serialize only applies to one of them.
-AI tasks (scoring, drafting) share a worker on purpose: concurrent CLI spawns race
+AI tasks (scoring, drafting, suggest-roles) share a worker on purpose: concurrent CLI spawns race
 the same provider login and burn the same subscription window. Network-lane tasks
 (``ingest``, ``refresh_companies``, and the CPU/DB-bound ``match``) never shell out
 to a provider, so they have no such constraint, and putting them in
