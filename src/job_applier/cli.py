@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
+from typing import TypeVar
 
 import typer
 
+from job_applier import startup
 from job_applier.config import REPO_ROOT, settings
 from job_applier.diagnostics import diagnose_filter, format_diagnostic
 from job_applier.ingest import (
@@ -13,20 +16,29 @@ from job_applier.ingest import (
     prune_old_postings,
     run_ingest,
 )
-from job_applier.models import create_db_and_tables, engine
-from job_applier.profiles import adopt_legacy_drafts
-from job_applier.sources.refresh import refresh_slugs, seed_if_empty
+from job_applier.models import engine
+from job_applier.sources.refresh import refresh_slugs
 from sqlmodel import Session
 
 app = typer.Typer(no_args_is_help=True, help="job-applier CLI")
+
+T = TypeVar("T")
+
+
+def _setup(step: Callable[[], T]) -> T:
+    """Run a locked data-dir setup step (``startup.prepare_data`` /
+    ``ensure_schema``); a lock timeout exits 1 with its message, no traceback."""
+    try:
+        return step()
+    except startup.StartupLockTimeout as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=1) from None
 
 
 @app.command()
 def init() -> None:
     """Create the SQLite database and tables, seed slugs if empty."""
-    create_db_and_tables()
-    moved = adopt_legacy_drafts()
-    seeded = seed_if_empty()
+    moved, seeded = _setup(startup.prepare_data)
     backfilled = backfill_cross_source_hash()
     typer.echo(f"DB ready at {settings.db_path}")
     if seeded:
@@ -40,10 +52,10 @@ def init() -> None:
 @app.command()
 def ingest() -> None:
     """Pull jobs from configured sources, dedupe, filter, persist."""
-    create_db_and_tables()
-    # Seed slugs if the table is empty — otherwise `make ingest` against a fresh
+    # Seeds slugs if the table is empty — otherwise `make ingest` against a fresh
     # DB (no prior `init`) would silently run only the config-free aggregators.
-    seed_if_empty()
+    # The lock is released before run_ingest starts fetching.
+    _setup(startup.prepare_data)
     stats = run_ingest()
     typer.echo(json.dumps(stats.__dict__, indent=2))
 
@@ -57,7 +69,7 @@ def refresh_slugs_cmd(
     ),
 ) -> None:
     """Discover new Greenhouse/Lever/Workable/SmartRecruiters slugs from the SimplifyJobs feed and verify them."""
-    create_db_and_tables()
+    _setup(startup.ensure_schema)
     stats = refresh_slugs(reverify_existing=reverify)
     typer.echo(json.dumps(stats.__dict__, indent=2))
 
@@ -67,7 +79,7 @@ def dedupe_existing_cmd() -> None:
     """Archive postings that share source + company + normalized title with an
     earlier posting. One-shot cleanup for postings ingested before content-level
     dedupe was added."""
-    create_db_and_tables()
+    _setup(startup.ensure_schema)
     with Session(engine()) as session:
         n = archive_existing_duplicates(session)
     typer.echo(f"Archived {n} duplicate postings")
@@ -80,7 +92,7 @@ def dedupe_jd_cmd() -> None:
     Idempotent: rows that already have a fingerprint or are already flagged as
     duplicates are skipped.
     """
-    create_db_and_tables()
+    _setup(startup.ensure_schema)
     stats = dedupe_jd_backfill()
     typer.echo(json.dumps(stats.__dict__, indent=2))
 
@@ -89,7 +101,7 @@ def dedupe_jd_cmd() -> None:
 def prune() -> None:
     """Clear description + raw on archived/rejected, old, or untouched postings.
     Dedupe hashes are preserved so future ingests still skip these as dupes."""
-    create_db_and_tables()
+    _setup(startup.ensure_schema)
     with Session(engine()) as session:
         stats = prune_old_postings(session)
     typer.echo(json.dumps(stats.__dict__, indent=2))
@@ -106,7 +118,7 @@ def diagnose_filter_cmd(
     """Fetch from every source and report what the hard filter does with each
     job — without writing to the DB. Use when ingest is producing too few
     rows to tell whether sourcing or filtering is the bottleneck."""
-    create_db_and_tables()
+    _setup(startup.ensure_schema)
     diag = diagnose_filter()
     if json_out:
         typer.echo(json.dumps(diag.as_dict(), indent=2))
