@@ -17,7 +17,7 @@ from job_applier.ai.templates import fill, load_template, render_job_prompt
 from job_applier.config import settings
 from job_applier.contracts import html_to_text
 from job_applier.countries import COUNTRY_BY_CODE, US_MARKET, Market
-from job_applier.models.db import ApplicationStatus, JobPosting, Session, engine
+from job_applier.models.db import JobPosting, Session, engine
 
 # Below this score a job is auto-archived after scoring (60 itself survives).
 ARCHIVE_BELOW = 60
@@ -269,34 +269,9 @@ class JobScoreOutcome:
 
 
 def _is_untriaged(job: JobPosting) -> bool:
-    """True when the user hasn't explicitly triaged this job, so auto-archiving a
-    low score won't clobber a manually-set status (``applied``, ``interviewing``,
-    ...). A missing application row or the default ``new`` status both count as
-    untriaged; anything else means the user has acted on the job and we leave it be.
-    """
-    app = job.application
-    return app is None or app.status == ApplicationStatus.new
-
-
-def _archive_low_scorers(session: Session, job_ids: list[int]) -> None:
-    """Archive the run's low scorers that are *still* untriaged.
-
-    A run can last many minutes, and the user can triage a job (interested,
-    applied, ...) while it's going. Each job was untriaged when it was scored,
-    but that's stale by now, so re-read every status from the DB right before
-    writing: a status the user set by hand is never overwritten.
-    """
-    if not job_ids:
-        return
-    # Drop cached Application rows so the check below sees the user's writes.
-    session.expire_all()
-    still_untriaged = [
-        job_id
-        for job_id in job_ids
-        if (job := session.get(JobPosting, job_id)) is not None and _is_untriaged(job)
-    ]
-    if still_untriaged:
-        services.bulk_set_status(session, still_untriaged, ApplicationStatus.archived)
+    """Whether auto-archiving this job's low score is allowed (see
+    ``services.is_untriaged``)."""
+    return services.is_untriaged(job.application)
 
 
 def _run_and_parse(provider: str, prompt: str, model: Optional[str]) -> ScoredPayload:
@@ -411,7 +386,7 @@ def _abort_on_usage_limit(
     the queue. Individual scores need no such care — ``upsert_score`` commits per
     job, so everything already scored is durable.
     """
-    _archive_low_scorers(session, low_scorers)
+    services.archive_if_untriaged(session, low_scorers)
     raise ScoringAborted(_provider_failure_hint(provider, model, exc)) from exc
 
 
@@ -573,7 +548,7 @@ def score_pending(
                         _provider_failure_hint(provider, model, exc)
                     ) from exc
 
-    _archive_low_scorers(session, low_scorers)
+    services.archive_if_untriaged(session, low_scorers)
     return outcomes
 
 

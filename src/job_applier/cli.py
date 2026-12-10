@@ -76,9 +76,10 @@ def refresh_slugs_cmd(
 
 @app.command("dedupe-existing")
 def dedupe_existing_cmd() -> None:
-    """Archive postings that share source + company + normalized title with an
-    earlier posting. One-shot cleanup for postings ingested before content-level
-    dedupe was added."""
+    """Archive untriaged postings that share source + company + normalized title
+    with another in their group. Postings you've acted on keep their status, and
+    the first one you acted on is kept as canonical. One-shot cleanup for postings
+    ingested before content-level dedupe was added."""
     _setup(startup.ensure_schema)
     with Session(engine()) as session:
         n = archive_existing_duplicates(session)

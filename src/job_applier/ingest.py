@@ -9,8 +9,8 @@ queue, and adding or editing a profile never needs another scrape.
 The fingerprint/normalization primitives live in :mod:`job_applier.dedupe` and the
 offline batch jobs (prune, backfills) in :mod:`job_applier.maintenance`; both are
 re-exported here so existing ``from job_applier.ingest import ...`` call sites keep
-working. This module owns only the live pipeline — ``ingest_one`` / ``run_ingest``
-— plus the post-ingest ``archive_existing_duplicates`` reconciliation.
+working. This module owns only the live pipeline — ``ingest_one`` / ``run_ingest``;
+the one-shot ``archive_existing_duplicates`` cleanup lives in ``maintenance`` too.
 """
 
 from __future__ import annotations
@@ -34,19 +34,17 @@ from job_applier.dedupe import (
     normalize_title,
 )
 from job_applier import fx, matching, profiles
-from job_applier.services import apply_status_transition
 from job_applier.countries import US_MARKET, Market
 from job_applier.filters import config_for, evaluate_shared, union_markets, union_title_config
 from job_applier.maintenance import (
     PRUNE_INGESTED_AFTER_DAYS,
     PRUNE_POSTED_AFTER_DAYS,
+    archive_existing_duplicates,
     backfill_cross_source_hash,
     dedupe_jd_backfill,
     prune_old_postings,
 )
 from job_applier.models import (
-    Application,
-    ApplicationStatus,
     Company,
     JobPosting,
     engine,
@@ -472,48 +470,3 @@ def _trim_unmatched_raw(job_ids: list[int]) -> int:
             trimmed += result.rowcount or 0
     return trimmed
 
-
-def archive_existing_duplicates(session: Session) -> int:
-    """Archive postings that share (source, company, normalized-title) with
-    another posting in the same group. Returns the number of postings archived.
-
-    Only *untriaged* duplicates (no Application, or status ``new``) are archived:
-    a duplicate the user has acted on (interested, applied, rejected, ...) keeps
-    its status, so this never rewrites an application's history. The keeper is
-    the earliest posting the user has acted on, else the earliest non-archived
-    one (so a previously-archived city variant doesn't swallow every sibling).
-    """
-    postings = session.exec(select(JobPosting).order_by(JobPosting.id)).all()
-    apps = {a.job_id: a for a in session.exec(select(Application)).all()}
-
-    def _untriaged(p: JobPosting) -> bool:
-        app = apps.get(p.id)  # type: ignore[arg-type]
-        return app is None or app.status == ApplicationStatus.new
-
-    def _archived(p: JobPosting) -> bool:
-        app = apps.get(p.id)  # type: ignore[arg-type]
-        return app is not None and app.status == ApplicationStatus.archived
-
-    groups: dict[tuple[str, int | None, str], list[JobPosting]] = {}
-    for p in postings:
-        key = (p.source, p.company_id, normalize_title(p.title, p.location))
-        groups.setdefault(key, []).append(p)
-
-    now = datetime.now(timezone.utc)
-    archived = 0
-    for ps in groups.values():
-        if len(ps) < 2:
-            continue
-        keeper = next(
-            (p for p in ps if not _untriaged(p) and not _archived(p)),
-            next((p for p in ps if not _archived(p)), ps[0]),
-        )
-        for p in ps:
-            if p.id == keeper.id or not _untriaged(p):
-                continue
-            app = apps.get(p.id) or Application(job_id=p.id)  # type: ignore[arg-type]
-            apply_status_transition(app, new_status=ApplicationStatus.archived, now=now)
-            session.add(app)
-            archived += 1
-    session.commit()
-    return archived
