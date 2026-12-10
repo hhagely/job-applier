@@ -8,9 +8,11 @@ const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 
-// Every server the shell starts (web, PDF service, backend) binds here, and the
-// web server's ORIGIN must match the URL the window loads, or SvelteKit's CSRF
-// origin check rejects form actions. Build every such URL with loopbackUrl().
+// The web server and PDF service bind here, and the shell builds every loopback
+// URL from it, the backend's included. The backend sidecar binds on its own
+// (config.api_host in the Python app), which must stay this same host. The web
+// server's ORIGIN must match the URL the window loads, or SvelteKit's CSRF origin
+// check rejects form actions, so build every such URL with loopbackUrl().
 const LOOPBACK_HOST = '127.0.0.1';
 
 function loopbackUrl(port) {
