@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { enhance } from '$app/forms';
+	import { applyAction, enhance } from '$app/forms';
+	import type { SubmitFunction } from '@sveltejs/kit';
 	import { whileBusy } from '$lib/busy';
 	import { untrack } from 'svelte';
 	import ScoreProgress from '$lib/ScoreProgress.svelte';
@@ -67,6 +68,17 @@
 		ref: () => String(profile.id ?? ''),
 		failMessage: 'Could not start the suggestion.'
 	});
+	// The run's result arrives through the loader (the layout re-runs it when the
+	// task settles), but `profile` prefers `form.profile`, which an earlier Save /
+	// Apply / Dismiss left behind. Applying the start result replaces that stale
+	// action data with `{ task_id }`, so the page reads the loader's profile again.
+	const startSuggest: SubmitFunction = async (input) => {
+		const done = await suggestRun.enhance(input);
+		return async (opts) => {
+			await done?.(opts);
+			if (opts.result.type === 'success') await applyAction(opts.result);
+		};
+	};
 	const suggestError = $derived(
 		suggestRun.error ??
 			(suggestRun.snap?.status === 'error'
@@ -160,7 +172,7 @@
 						<form
 							method="POST"
 							action="?/suggest"
-							use:enhance={suggestRun.enhance}
+							use:enhance={startSuggest}
 						>
 							<button
 								type="submit"

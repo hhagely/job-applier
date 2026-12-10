@@ -1,9 +1,22 @@
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import type { ActionResult, SubmitFunction } from '@sveltejs/kit';
 import type { SearchProfile } from '$lib/api';
 
-vi.mock('$app/forms', () => ({ enhance: () => ({}) }));
+// Keep each enhanced form's submit handler (keyed by its action) so a test can
+// play a form-action result through it.
+const { submits, applyAction } = vi.hoisted(() => ({
+	submits: new Map<string, SubmitFunction>(),
+	applyAction: vi.fn()
+}));
+vi.mock('$app/forms', () => ({
+	enhance: (form: HTMLFormElement, submit?: SubmitFunction) => {
+		if (submit) submits.set(form.getAttribute('action') ?? '', submit);
+		return {};
+	},
+	applyAction
+}));
 
 import Page from './+page.svelte';
 import { taskStream } from '$lib/taskStream.svelte';
@@ -25,7 +38,23 @@ function suggestTask(overrides: Partial<TaskSnapshot> = {}): TaskSnapshot {
 
 afterEach(() => {
 	taskStream.tasks = {};
+	submits.clear();
+	applyAction.mockReset();
 });
+
+async function playSuggest(result: ActionResult): Promise<void> {
+	const submit = submits.get('?/suggest');
+	if (!submit) throw new Error('suggest form is not enhanced');
+	const after = await submit({
+		action: new URL('http://x/?/suggest'),
+		formData: new FormData(),
+		formElement: document.createElement('form'),
+		controller: new AbortController(),
+		submitter: null,
+		cancel: () => {}
+	});
+	if (typeof after === 'function') await after({ result, update: vi.fn() } as never);
+}
 
 function profile(overrides: Partial<SearchProfile> = {}): SearchProfile {
 	return {
@@ -108,6 +137,24 @@ describe('search page Suggest-roles button', () => {
 		};
 		render(Page, { props: { data: data(), form: null } });
 		expect(screen.getByText('Suggestion failed: CLI exited 1')).toBeInTheDocument();
+	});
+
+	it('drops a stale action result once a suggestion run starts', async () => {
+		// An earlier Dismiss left form.profile (draft-less) behind, and `profile`
+		// prefers it over the loader's; the started run's result has to replace it
+		// or the draft the run writes never shows.
+		render(Page, {
+			props: { data: data(), form: { ok: true, profile: profile(), message: 'Recommendations dismissed.' } }
+		});
+		const started: ActionResult = { type: 'success', status: 200, data: { task_id: 't-1' } };
+		await playSuggest(started);
+		expect(applyAction).toHaveBeenCalledWith(started);
+	});
+
+	it('keeps the page as it is when the suggestion cannot start', async () => {
+		render(Page, { props: { data: data(), form: null } });
+		await playSuggest({ type: 'failure', status: 409, data: { error: 'no active resume' } });
+		expect(applyAction).not.toHaveBeenCalled();
 	});
 
 	it('renders a returned recommendation draft for accept/reject', () => {
