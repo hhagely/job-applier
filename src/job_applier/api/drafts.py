@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from sqlmodel import Session
 
 from job_applier import drafts, pdf, profiles
-from job_applier.ai import models, runs
+from job_applier.ai import model_choice, runs
 from job_applier.ai import tasks as ai_tasks
 from job_applier.api.deps import require_ai_ready, require_job
 from job_applier.api.schemas import DraftIn, DraftOut, StartTaskOut
@@ -183,7 +183,7 @@ def start_ai_draft(
 ) -> StartTaskOut:
     """Start a background tailored-draft run (draft -> render PDFs -> re-score).
     Poll GET /api/ai/tasks/{id} for staged progress."""
-    model = models.generation_model(session, provider)
+    model = model_choice.generation_model(session, provider)
     fn = functools.partial(
         runs.run_generate_draft_task,
         provider=provider,

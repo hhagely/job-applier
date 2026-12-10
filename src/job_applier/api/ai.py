@@ -19,7 +19,7 @@ from sqlmodel import Session
 from starlette.responses import StreamingResponse
 
 from job_applier import services
-from job_applier.ai import models, providers, runs, tasks
+from job_applier.ai import model_choice, providers, runs, tasks
 from job_applier.api.deps import require_ai_ready
 from job_applier.api.schemas import (
     AiTestIn,
@@ -144,8 +144,8 @@ def _providers_out(session: Session) -> ProvidersOut:
         # falling back to Ollama's own so switching away and back doesn't silently
         # reset a locally-pulled model to the placeholder default.
         model=(
-            (models.generation_model(session, persisted) if persisted else None)
-            or models.generation_model(session, "ollama")
+            (model_choice.generation_model(session, persisted) if persisted else None)
+            or model_choice.generation_model(session, "ollama")
             or providers.DEFAULT_OLLAMA_MODEL
         ),
         scoring_model=get_setting(session, AI_SCORING_MODEL_KEY),
@@ -210,7 +210,7 @@ def test_provider(
     if not selected:
         raise HTTPException(400, "no AI provider selected")
     prompt = (body.prompt or _TEST_PROMPT).strip() or _TEST_PROMPT
-    model = models.generation_model(session, selected)
+    model = model_choice.generation_model(session, selected)
     try:
         output = providers.run(selected, prompt, timeout=60, model=model)
         return AiTestOut(ok=True, output=output, error=None)
@@ -257,7 +257,7 @@ def start_score_pending(
 
     # Baseline scoring uses the (cheaper) scoring model, not the generation model that
     # drafting/tailored re-scoring use.
-    model = models.resolve_scoring_model(session, provider)
+    model = model_choice.resolve_scoring_model(session, provider)
     fn = functools.partial(
         runs.run_score_pending, provider=provider, model=model, job_ids=ids
     )
@@ -360,7 +360,7 @@ def start_draft_batch(
     if not ids:
         raise HTTPException(400, "no valid jobs to draft")
 
-    model = models.generation_model(session, provider)
+    model = model_choice.generation_model(session, provider)
     fn = functools.partial(
         runs.run_draft_batch,
         provider=provider,
@@ -387,7 +387,7 @@ def suggest_roles_endpoint(
     existing = tasks.active_task(tasks.SUGGEST_ROLES, profile_id)
     if existing is not None:
         return StartTaskOut(task_id=existing.id)
-    model = models.generation_model(session, provider)
+    model = model_choice.generation_model(session, provider)
     fn = functools.partial(runs.run_suggest_roles, provider=provider, model=model)
     # ``ref`` is the profile id, as for ``match``, so a page only tracks its own
     # profile's run.
