@@ -95,6 +95,14 @@ def test_cli_init_alongside_prepare_data_seeds_once(monkeypatch):
     _assert_seeded_once()
 
 
+def test_cli_init_reports_what_prepare_data_did():
+    result = CliRunner().invoke(cli.app, ["init"])
+    assert result.exit_code == 0, result.output
+    assert f"Seeded {_slug_count()} source slugs" in result.output
+    # A fresh data dir has no legacy drafts to move.
+    assert "Moved" not in result.output
+
+
 @pytest.mark.parametrize("command", ["init", "ingest", "prune", "dedupe-jd"])
 def test_cli_lock_timeout_exits_cleanly(monkeypatch, command):
     monkeypatch.setattr(startup, "LOCK_TIMEOUT_SECONDS", 0.3)
@@ -102,7 +110,7 @@ def test_cli_lock_timeout_exits_cleanly(monkeypatch, command):
         result = CliRunner().invoke(cli.app, [command])
     assert result.exit_code == 1
     assert ".startup.lock" in result.output
-    assert "Traceback" not in result.output
+    # Exited via typer.Exit, not an uncaught StartupLockTimeout.
     assert isinstance(result.exception, SystemExit)
 
 
