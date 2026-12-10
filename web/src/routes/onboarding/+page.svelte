@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { enhance } from '$app/forms';
+	import { actionErrorMessage } from '$lib/actionResult';
 	import type { SubmitFunction } from '@sveltejs/kit';
 	import type { Provider, Resume } from '$lib/api';
 	import ProviderList from '$lib/ProviderList.svelte';
@@ -23,13 +24,9 @@
 			opts.busy?.(true);
 			return async ({ result }) => {
 				opts.busy?.(false);
-				if (result.type === 'success') {
-					opts.onOk(result.data ?? {});
-				} else if (result.type === 'failure') {
-					opts.onError(String(result.data?.[opts.errorKey] ?? 'Something went wrong.'));
-				} else if (result.type === 'error') {
-					opts.onError(result.error instanceof Error ? result.error.message : String(result.error));
-				}
+				if (result.type === 'success') opts.onOk(result.data ?? {});
+				const message = actionErrorMessage(result, 'Something went wrong.', opts.errorKey);
+				if (message) opts.onError(message);
 			};
 		};
 	}

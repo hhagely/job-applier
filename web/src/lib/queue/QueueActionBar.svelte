@@ -4,6 +4,7 @@
 	// form actions, plus the draft-list / copy / clear shortcuts the page owns.
 	import { enhance } from '$app/forms';
 	import { invalidateAll } from '$app/navigation';
+	import { actionErrorMessage } from '$lib/actionResult';
 	import { APPLICATION_STATUSES, statusLabel, type ApplicationStatus } from '$lib/api';
 	import { defaultFollowupDate } from '$lib/date';
 	import Icon from '$lib/Icon.svelte';
@@ -53,12 +54,9 @@
 			if (result.type === 'success') {
 				onApplied();
 				await invalidateAll();
-			} else if (result.type === 'failure') {
-				const err = result.data?.error;
-				toast(typeof err === 'string' && err ? err : BULK_FAILED);
-			} else if (result.type === 'error') {
-				toast(result.error instanceof Error ? result.error.message : BULK_FAILED);
 			}
+			const message = actionErrorMessage(result, BULK_FAILED);
+			if (message) toast(message);
 			await update({ reset: false });
 		};
 	}}

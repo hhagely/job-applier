@@ -15,6 +15,7 @@
 		type OtherProfileStatus
 	} from '$lib/api';
 	import { fmtDate, defaultFollowupDate, calendarDay, fmtCalendarDate } from '$lib/date';
+	import { actionErrorMessage } from '$lib/actionResult';
 	import { toast } from '$lib/toast.svelte';
 	import type { ActionResult } from '@sveltejs/kit';
 
@@ -67,14 +68,9 @@
 			result: ActionResult;
 			update: (opts?: { reset?: boolean }) => Promise<void>;
 		}) => {
-			if (result.type === 'success') {
-				await onChange?.();
-			} else if (result.type === 'failure') {
-				const err = result.data?.error;
-				toast(typeof err === 'string' && err ? err : SAVE_FAILED);
-			} else if (result.type === 'error') {
-				toast(result.error instanceof Error ? result.error.message : SAVE_FAILED);
-			}
+			if (result.type === 'success') await onChange?.();
+			const message = actionErrorMessage(result, SAVE_FAILED);
+			if (message) toast(message);
 			await update({ reset: false });
 		};
 	}
