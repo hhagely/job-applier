@@ -4,7 +4,7 @@ import type { RequestEvent } from '@sveltejs/kit';
 vi.mock('$lib/apiBase.server', () => ({ serverApiBase: () => 'http://test' }));
 
 const { api } = vi.hoisted(() => ({
-	api: { getJob: vi.fn(), bulkSetStatus: vi.fn() }
+	api: { getJob: vi.fn(), setStatus: vi.fn(), listSearchProfiles: vi.fn() }
 }));
 vi.mock('$lib/api', async (importOriginal) => ({
 	...(await importOriginal<typeof import('$lib/api')>()),
@@ -30,13 +30,17 @@ async function runLoad(query: string) {
 function markApplied(form: [string, string][]) {
 	const fd = new FormData();
 	for (const [k, v] of form) fd.append(k, v);
-	const e = { request: { formData: async () => fd }, fetch: vi.fn() } as unknown as RequestEvent;
+	const request = new Request('http://app/apply?/markApplied', { method: 'POST', body: fd });
+	const e = { request, fetch: vi.fn(), params: {} } as unknown as RequestEvent;
 	return (actions.markApplied as (e: RequestEvent) => Promise<unknown>)(e);
 }
 
 beforeEach(() => {
-	api.getJob.mockReset();
-	api.bulkSetStatus.mockReset();
+	for (const fn of Object.values(api)) fn.mockReset();
+	api.listSearchProfiles.mockResolvedValue([
+		{ id: 1, name: 'Ada', is_active: true },
+		{ id: 2, name: 'Grace', is_active: false }
+	]);
 });
 
 describe('apply load', () => {
@@ -63,33 +67,50 @@ describe('apply load', () => {
 	it('loads nothing without ids', async () => {
 		const data = await runLoad('');
 		expect(api.getJob).not.toHaveBeenCalled();
-		expect(data).toEqual({ jobs: [], missing: [] });
+		expect(data).toEqual({ jobs: [], missing: [], profileId: null });
 	});
 });
 
 describe('markApplied', () => {
-	it('sets applied with the follow-up date', async () => {
-		const r = await markApplied([
-			['id', '7'],
-			['next_followup_at', '2026-12-22']
-		]);
-		expect(api.bulkSetStatus).toHaveBeenCalledWith(
-			expect.anything(),
-			'http://test',
-			[7],
-			'applied',
-			{
-				next_followup_at: new Date('2026-12-22').toISOString()
-			}
-		);
-		expect(r).toEqual({ ok: true, id: 7 });
+	const base: [string, string][] = [
+		['job_id', '7'],
+		['status', 'applied'],
+		['next_followup_at', '2026-12-22']
+	];
+
+	it('sets applied with the follow-up date for the batch profile', async () => {
+		const r = await markApplied([...base, ['profile_id', '1']]);
+		expect(api.setStatus).toHaveBeenCalledWith(expect.anything(), 'http://test', 7, 'applied', {
+			notes: undefined,
+			next_followup_at: new Date('2026-12-22').toISOString()
+		});
+		expect(r).toEqual({ ok: true });
+	});
+
+	it('refuses once the person has switched profiles', async () => {
+		const r = (await markApplied([...base, ['profile_id', '2']])) as Fail;
+		expect(r.status).toBe(409);
+		expect(api.setStatus).not.toHaveBeenCalled();
+	});
+
+	it('skips the profile check when the window named no profile', async () => {
+		await markApplied(base);
+		expect(api.listSearchProfiles).not.toHaveBeenCalled();
+		expect(api.setStatus).toHaveBeenCalled();
 	});
 
 	it.each([
-		[[['id', 'x']], 'invalid job id'],
 		[
 			[
-				['id', '7'],
+				['job_id', 'x'],
+				['status', 'applied']
+			],
+			'invalid id'
+		],
+		[
+			[
+				['job_id', '7'],
+				['status', 'applied'],
 				['next_followup_at', 'garbage']
 			],
 			'invalid follow-up date'
@@ -98,12 +119,12 @@ describe('markApplied', () => {
 		const r = (await markApplied(form)) as Fail;
 		expect(r.status).toBe(400);
 		expect(r.data.error).toBe(error);
-		expect(api.bulkSetStatus).not.toHaveBeenCalled();
+		expect(api.setStatus).not.toHaveBeenCalled();
 	});
 
 	it("keeps the API's status on failure", async () => {
-		api.bulkSetStatus.mockRejectedValue(new ApiError('x', 503, 'busy'));
-		const r = (await markApplied([['id', '7']])) as Fail;
+		api.setStatus.mockRejectedValue(new ApiError('x', 503, 'busy'));
+		const r = (await markApplied(base)) as Fail;
 		expect(r.status).toBe(503);
 		expect(r.data.error).toBe('busy');
 	});

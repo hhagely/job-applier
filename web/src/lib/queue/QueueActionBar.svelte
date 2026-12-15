@@ -16,6 +16,7 @@
 
 	let {
 		selectedIds,
+		profileId,
 		allSelectedInCart,
 		copied,
 		onApplied,
@@ -24,6 +25,8 @@
 		onClear
 	}: {
 		selectedIds: number[];
+		/** The active profile: the Applications window fills from its details. */
+		profileId: number | null;
 		allSelectedInCart: boolean;
 		copied: boolean;
 		/** A bulk change succeeded: the page clears its selection. */
@@ -57,7 +60,12 @@
 		const bridge = desktop()?.apply;
 		if (!bridge) return;
 		try {
-			await bridge.open(selectedIds);
+			const result = await bridge.open(selectedIds, profileId);
+			if ('refused' in result) {
+				toast(
+					"The Applications window is still filling another profile's applications. Close it first."
+				);
+			}
 		} catch {
 			toast('Could not open the Applications window.');
 		}

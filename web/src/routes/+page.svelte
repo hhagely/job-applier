@@ -21,6 +21,7 @@
 	import JobDetailPane from '$lib/JobDetailPane.svelte';
 	import JobListRow from '$lib/JobListRow.svelte';
 	import QueueActionBar from '$lib/queue/QueueActionBar.svelte';
+	import { activeProfile } from '$lib/profiles';
 	import QueueFacets from '$lib/queue/QueueFacets.svelte';
 	import ScoreProgress from '$lib/ScoreProgress.svelte';
 	import Icon from '$lib/Icon.svelte';
@@ -579,6 +580,7 @@
 {#if selectedCount > 0}
 	<QueueActionBar
 		selectedIds={[...selected]}
+		profileId={activeProfile(data.profiles)?.id ?? null}
 		{allSelectedInCart}
 		{copied}
 		onApplied={() => (selected = new Set())}

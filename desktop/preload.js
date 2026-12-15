@@ -24,7 +24,7 @@ contextBridge.exposeInMainWorld('desktop', {
 	// needed); the rest drive it from its own /apply page. `onEvent` streams the
 	// job list's state and returns an unsubscribe fn.
 	apply: {
-		open: (jobIds) => ipcRenderer.invoke('apply:open', jobIds),
+		open: (jobIds, profileId) => ipcRenderer.invoke('apply:open', jobIds, profileId),
 		getState: () => ipcRenderer.invoke('apply:state'),
 		onEvent: (cb) => {
 			const listener = (_e, payload) => cb(payload);

@@ -110,7 +110,11 @@
 										};
 									}}
 								>
-									<input type="hidden" name="id" value={row.id} />
+									<input type="hidden" name="job_id" value={row.id} />
+									<input type="hidden" name="status" value="applied" />
+									{#if data.profileId !== null}
+										<input type="hidden" name="profile_id" value={data.profileId} />
+									{/if}
 									<input type="hidden" name="next_followup_at" value={defaultFollowupDate()} />
 									<button
 										type="submit"

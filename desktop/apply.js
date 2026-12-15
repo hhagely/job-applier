@@ -36,6 +36,9 @@ const jobs = new ApplyJobs();
 const views = new Map(); // job id -> WebContentsView
 let win = null;
 let selectedId = null;
+// The profile this window's jobs fill from (see openApplications); null when the
+// caller named none, and the backend then uses the active profile.
+let batchProfileId = null;
 let submitTimer = null;
 // Set by registerApplyIpc: where the backend and the app's pages are.
 let apiBase = () => null;
@@ -48,7 +51,8 @@ const uploadsDir = (id) => path.join(app.getPath('temp'), 'job-applier-uploads',
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function listUrl() {
-	return `${appUrl()}/apply?ids=${jobs.ids().join(',')}`;
+	const profile = batchProfileId ? `&profile=${batchProfileId}` : '';
+	return `${appUrl()}/apply?ids=${jobs.ids().join(',')}${profile}`;
 }
 
 function emit() {
@@ -121,13 +125,20 @@ async function openWindow() {
 		submitTimer = null;
 		win = null;
 		selectedId = null;
+		batchProfileId = null;
 	});
 	submitTimer = setInterval(checkAllSubmitted, SUBMIT_POLL_MS);
 	await win.loadURL(listUrl());
 }
 
-// Add jobs to the window, opening it if needed. Returns how many were added.
-async function openApplications(ids) {
+// Add jobs to the window, opening it if needed. Every job in one window fills
+// from the same profile's details (`profileId`, the one active when the batch
+// started), so a switch mid-batch can't put another person's details on a form.
+// Returns { added }, or { refused: 'other-profile' } while the window still
+// holds jobs for a different profile.
+async function openApplications(ids, profileId) {
+	if (jobs.ids().length && batchProfileId !== profileId) return { refused: 'other-profile' };
+	batchProfileId = profileId;
 	const added = jobs.add(ids);
 	if (selectedId === null && added.length) selectedId = added[0];
 	if (!win || win.isDestroyed()) {
@@ -138,7 +149,7 @@ async function openApplications(ids) {
 		win.focus();
 	}
 	pump();
-	return added.length;
+	return { added: added.length };
 }
 
 // ---------------------------------------------------------------- one job
@@ -155,7 +166,8 @@ function pump() {
 }
 
 async function fetchPlan(id) {
-	const res = await fetch(`${apiBase()}/api/jobs/${id}/fill-plan`);
+	const profile = batchProfileId ? `?profile_id=${batchProfileId}` : '';
+	const res = await fetch(`${apiBase()}/api/jobs/${id}/fill-plan${profile}`);
 	const body = await res.json().catch(() => ({}));
 	if (!res.ok) {
 		const detail = typeof body.detail === 'string' ? body.detail : `HTTP ${res.status}`;
@@ -396,7 +408,9 @@ function registerApplyIpc(options) {
 	apiBase = options.apiBase;
 	appUrl = options.appUrl;
 
-	ipcMain.handle('apply:open', (_e, ids) => openApplications(parseJobIds(ids)));
+	ipcMain.handle('apply:open', (_e, ids, profileId) =>
+		openApplications(parseJobIds(ids), parseJobIds([profileId])[0] ?? null)
+	);
 	ipcMain.handle('apply:state', (e) => (fromListPage(e) ? jobs.snapshot(selectedId) : null));
 	ipcMain.on('apply:select', (e, id) => {
 		if (fromListPage(e)) select(Number(id));

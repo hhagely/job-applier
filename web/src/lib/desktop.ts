@@ -78,8 +78,12 @@ export interface ApplySnapshot {
 
 /** The Applications window (desktop/apply.js). */
 export interface DesktopApply {
-	/** Add jobs to the window, opening it if needed; resolves to how many were added. */
-	open: (jobIds: number[]) => Promise<number>;
+	/** Add jobs to the window, opening it if needed. Every job in the window fills
+	 * from `profileId`'s details; while it holds another profile's jobs it refuses. */
+	open: (
+		jobIds: number[],
+		profileId: number | null
+	) => Promise<{ added: number } | { refused: 'other-profile' }>;
 	/** The job list's state; null outside the Applications window. */
 	getState: () => Promise<ApplySnapshot | null>;
 	/** Subscribe to state changes; returns an unsubscribe fn. */
