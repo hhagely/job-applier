@@ -79,7 +79,7 @@ def clean_phone(raw: Optional[str]) -> Optional[str]:
 def clean_url(raw: Optional[str]) -> Optional[str]:
     """An http(s) URL, with ``https://`` added when the scheme is left off
     ("linkedin.com/in/me"), or None for blank. Raises ``ValueError`` for any
-    other scheme or a host without a dot."""
+    other scheme, a host without a dot, or text containing a space."""
     text = clean_text(raw)
     if text is None:
         return None
