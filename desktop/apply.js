@@ -1,0 +1,413 @@
+// The Applications window: fill in several employers' apply pages at once.
+//
+// One window. On the left, the app's own /apply page lists the jobs (it talks to
+// this module over IPC through preload.js). On the right, each job's apply page
+// sits in its own WebContentsView: a sandboxed, preload-free page in a separate
+// session ('persist:apply'), so an employer's page can't reach the app or its
+// bridge. The selected job's view is raised to the top.
+//
+// For each job the backend's fill plan (GET /api/jobs/{id}/fill-plan) says what
+// goes where; this module finds each field and enters it as real input through
+// the DevTools protocol (webContents.debugger): clicks and typed text for the
+// dropdowns, which ignore scripted events, and DOM.setFileInputFiles for the
+// draft PDFs. It never clicks Submit: the person reviews the page and submits it.
+// When the page shows the employer's confirmation, the job is marked submitted
+// and the list offers "Mark applied".
+
+const { BrowserWindow, WebContentsView, ipcMain, session, shell } = require('electron');
+const path = require('node:path');
+const page = require('./apply-page');
+const { ApplyJobs, isWebUrl, parseJobIds } = require('./apply-jobs');
+const { registerExternalLinks } = require('./links');
+
+const PARTITION = 'persist:apply';
+// The job list's width; the apply page fills the rest of the window.
+const LIST_WIDTH = 340;
+// How long to wait for an apply page's form, and for a dropdown's options.
+const FORM_TIMEOUT_MS = 20000;
+const OPTION_TIMEOUT_MS = { combobox: 3000, location: 5000 };
+// React-built forms need a beat after a change before the next one lands.
+const SETTLE_MS = 150;
+// How often an open page is checked for the employer's confirmation.
+const SUBMIT_POLL_MS = 3000;
+
+const jobs = new ApplyJobs();
+const views = new Map(); // job id -> WebContentsView
+let win = null;
+let selectedId = null;
+let submitTimer = null;
+// Set by registerApplyIpc: where the backend and the app's pages are.
+let apiBase = () => null;
+let appUrl = () => null;
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function listUrl() {
+	return `${appUrl()}/apply?ids=${jobs.ids().join(',')}`;
+}
+
+function emit() {
+	if (win && !win.isDestroyed()) {
+		win.webContents.send('apply:event', jobs.snapshot(selectedId));
+	}
+}
+
+function viewBounds() {
+	const [width, height] = win.getContentSize();
+	return { x: LIST_WIDTH, y: 0, width: Math.max(0, width - LIST_WIDTH), height };
+}
+
+// Raise the selected job's view. Every view stays visible (a hidden page pauses
+// its rendering, which a fill in progress can't afford); only the order changes.
+function showSelected() {
+	const view = views.get(selectedId);
+	if (view && win && !win.isDestroyed()) win.contentView.addChildView(view);
+}
+
+function select(id) {
+	if (!jobs.get(id)) return;
+	selectedId = id;
+	showSelected();
+	emit();
+}
+
+function closeView(id) {
+	const view = views.get(id);
+	if (!view) return;
+	views.delete(id);
+	if (win && !win.isDestroyed()) win.contentView.removeChildView(view);
+	if (!view.webContents.isDestroyed()) view.webContents.close();
+}
+
+// ---------------------------------------------------------------- the window
+
+// Done once, when the window first opens: a session can't be touched before the
+// app is ready.
+let sessionLocked = false;
+function lockDownSession() {
+	if (sessionLocked) return;
+	sessionLocked = true;
+	const ses = session.fromPartition(PARTITION);
+	// No camera, microphone, notifications, geolocation… for employer pages.
+	ses.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+	ses.setPermissionCheckHandler(() => false);
+}
+
+async function openWindow() {
+	lockDownSession();
+	win = new BrowserWindow({
+		width: 1440,
+		height: 900,
+		minWidth: 1000,
+		minHeight: 600,
+		title: 'Applications',
+		backgroundColor: '#16181d',
+		webPreferences: { preload: path.join(__dirname, 'preload.js') }
+	});
+	registerExternalLinks(win.webContents);
+	win.on('resize', () => {
+		for (const view of views.values()) view.setBounds(viewBounds());
+	});
+	win.on('closed', () => {
+		for (const id of [...views.keys()]) closeView(id);
+		for (const id of jobs.ids()) jobs.remove(id);
+		clearInterval(submitTimer);
+		submitTimer = null;
+		win = null;
+		selectedId = null;
+	});
+	submitTimer = setInterval(checkAllSubmitted, SUBMIT_POLL_MS);
+	await win.loadURL(listUrl());
+}
+
+// Add jobs to the window, opening it if needed. Returns how many were added.
+async function openApplications(ids) {
+	const added = jobs.add(ids);
+	if (selectedId === null && added.length) selectedId = added[0];
+	if (!win || win.isDestroyed()) {
+		await openWindow();
+	} else {
+		if (added.length) await win.loadURL(listUrl());
+		if (win.isMinimized()) win.restore();
+		win.focus();
+	}
+	pump();
+	return added.length;
+}
+
+// ---------------------------------------------------------------- one job
+
+function pump() {
+	for (const job of jobs.startable()) {
+		job.state = 'loading';
+		runJob(job).finally(() => {
+			emit();
+			pump();
+		});
+	}
+	emit();
+}
+
+async function fetchPlan(id) {
+	const res = await fetch(`${apiBase()}/api/jobs/${id}/fill-plan`);
+	const body = await res.json().catch(() => ({}));
+	if (!res.ok) {
+		const detail = typeof body.detail === 'string' ? body.detail : `HTTP ${res.status}`;
+		throw new Error(detail);
+	}
+	return body;
+}
+
+function makeView(job) {
+	const view = new WebContentsView({
+		webPreferences: {
+			partition: PARTITION,
+			sandbox: true,
+			contextIsolation: true,
+			nodeIntegration: false,
+			// Pages under the selected one keep running, so their fills finish.
+			backgroundThrottling: false
+		}
+	});
+	const contents = view.webContents;
+	// Links that open a new window (a privacy policy, "apply with LinkedIn") go to
+	// the person's browser; the view itself only ever shows web pages.
+	contents.setWindowOpenHandler(({ url }) => {
+		if (isWebUrl(url)) shell.openExternal(url);
+		return { action: 'deny' };
+	});
+	contents.on('will-navigate', (event, url) => {
+		if (!isWebUrl(url)) event.preventDefault();
+	});
+	const recheck = () => checkSubmitted(job.id);
+	contents.on('did-navigate', recheck);
+	contents.on('did-navigate-in-page', recheck);
+	view.setBounds(viewBounds());
+	views.set(job.id, view);
+	win.contentView.addChildView(view);
+	// A new view lands on top; keep the selected one there.
+	if (job.id !== selectedId) showSelected();
+	return view;
+}
+
+async function runJob(job) {
+	try {
+		const plan = await fetchPlan(job.id);
+		if (jobs.get(job.id) !== job) return; // removed or retried meanwhile
+		if (!isWebUrl(plan.apply_url)) throw new Error('The posting has no web address to open.');
+		job.url = plan.apply_url;
+		job.hasDraft = Boolean(plan.has_draft);
+		job.needsYou = [...(plan.needs_you ?? [])];
+		emit();
+
+		const view = makeView(job);
+		await view.webContents.loadURL(plan.apply_url);
+		if (!plan.supported) {
+			job.state = 'unsupported';
+			job.message = plan.reason || "This page can't be filled in automatically.";
+			return;
+		}
+		job.state = 'filling';
+		emit();
+		await fill(job, view.webContents, plan.steps ?? []);
+		if (jobs.get(job.id) === job && job.state === 'filling') job.state = 'ready';
+	} catch (err) {
+		if (jobs.get(job.id) !== job) return;
+		job.state = 'failed';
+		job.message = err?.message || String(err);
+	}
+}
+
+// ---------------------------------------------------------------- filling
+
+function evalIn(contents, source) {
+	// An isolated world: the page's own scripts can't see or tamper with ours.
+	return contents.executeJavaScriptInIsolatedWorld(999, [{ code: source }]);
+}
+
+async function waitFor(check, timeoutMs, everyMs = 250) {
+	const until = Date.now() + timeoutMs;
+	for (;;) {
+		const found = await check();
+		if (found) return found;
+		if (Date.now() >= until) return null;
+		await sleep(everyMs);
+	}
+}
+
+function cdp(contents) {
+	const send = (method, params) => contents.debugger.sendCommand(method, params);
+	return {
+		send,
+		async click({ x, y }) {
+			await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+			await send('Input.dispatchMouseEvent', {
+				type: 'mousePressed',
+				x,
+				y,
+				button: 'left',
+				clickCount: 1
+			});
+			await send('Input.dispatchMouseEvent', {
+				type: 'mouseReleased',
+				x,
+				y,
+				button: 'left',
+				clickCount: 1
+			});
+		},
+		type: (text) => send('Input.insertText', { text }),
+		async escape() {
+			const key = { key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 };
+			await send('Input.dispatchKeyEvent', { type: 'keyDown', ...key });
+			await send('Input.dispatchKeyEvent', { type: 'keyUp', ...key });
+		}
+	};
+}
+
+// Attach a PDF to a file input. CSS ids can hold anything, so match the id
+// attribute as a quoted string rather than building a #selector.
+async function attachFile(input, step) {
+	const { root } = await input.send('DOM.getDocument', { depth: 0 });
+	const { nodeId } = await input.send('DOM.querySelector', {
+		nodeId: root.nodeId,
+		selector: `input[type="file"][id=${JSON.stringify(step.field_id)}]`
+	});
+	if (!nodeId) return 'missing';
+	await input.send('DOM.setFileInputFiles', { nodeId, files: [step.value] });
+	return 'done';
+}
+
+// Open a dropdown, type, and click the option that matches. When none shows up,
+// Escape closes it and clears what was typed, leaving the field to the person.
+async function pickOption(contents, input, step) {
+	const point = await evalIn(contents, page.call(page.centerOf, step.field_id));
+	if (!point) return 'missing';
+	await input.click(point);
+	await input.type(step.value);
+	const match = step.match.length ? step.match : [step.value];
+	const option = await waitFor(
+		() => evalIn(contents, page.call(page.optionPoint, step.field_id, match)),
+		OPTION_TIMEOUT_MS[step.kind] ?? OPTION_TIMEOUT_MS.combobox
+	);
+	if (!option) {
+		await input.escape();
+		return 'failed';
+	}
+	await input.click(option);
+	return 'done';
+}
+
+async function runStep(contents, input, step) {
+	switch (step.kind) {
+		case 'text': {
+			const result = await evalIn(contents, page.call(page.setText, step.field_id, step.value));
+			if (result?.missing) return 'missing';
+			return result?.ok ? 'done' : 'failed';
+		}
+		case 'file':
+			return attachFile(input, step);
+		case 'combobox':
+		case 'location':
+			return pickOption(contents, input, step);
+		default:
+			return 'failed';
+	}
+}
+
+async function fill(job, contents, steps) {
+	if (!steps.length) return;
+	// Wait for the form to be there, then a moment for its scripts to take it over
+	// (a value set before that is wiped).
+	const first = steps.find((s) => !s.optional) ?? steps[0];
+	const present = await waitFor(
+		() => evalIn(contents, page.call(page.centerOf, first.field_id)),
+		FORM_TIMEOUT_MS,
+		500
+	);
+	if (!present) throw new Error("The application form didn't load.");
+	await sleep(1500);
+
+	contents.debugger.attach('1.3');
+	const input = cdp(contents);
+	try {
+		for (const step of steps) {
+			if (contents.isDestroyed() || jobs.get(job.id) !== job) return;
+			let outcome;
+			try {
+				outcome = await runStep(contents, input, step);
+			} catch {
+				outcome = 'failed';
+			}
+			if (outcome === 'done') job.filled += 1;
+			else if (!(outcome === 'missing' && step.optional)) {
+				job.needsYou.push({ label: step.label, required: !step.optional });
+			}
+			emit();
+			await sleep(SETTLE_MS);
+		}
+	} finally {
+		if (!contents.isDestroyed() && contents.debugger.isAttached()) contents.debugger.detach();
+	}
+}
+
+// ---------------------------------------------------------------- submitted?
+
+async function checkSubmitted(id) {
+	const job = jobs.get(id);
+	const view = views.get(id);
+	if (!job || !view || view.webContents.isDestroyed()) return;
+	if (!['ready', 'unsupported', 'filling'].includes(job.state)) return;
+	try {
+		if (await evalIn(view.webContents, page.call(page.looksSubmitted))) {
+			job.state = 'submitted';
+			job.message = null;
+			emit();
+		}
+	} catch {
+		/* the page is mid-navigation; the next check will see it */
+	}
+}
+
+function checkAllSubmitted() {
+	for (const id of jobs.ids()) void checkSubmitted(id);
+}
+
+// ---------------------------------------------------------------- IPC
+
+// Only the Applications window's own page may drive it.
+function fromListPage(e) {
+	return Boolean(win && !win.isDestroyed() && e.sender === win.webContents);
+}
+
+function registerApplyIpc(options) {
+	apiBase = options.apiBase;
+	appUrl = options.appUrl;
+
+	ipcMain.handle('apply:open', (_e, ids) => openApplications(parseJobIds(ids)));
+	ipcMain.handle('apply:state', (e) => (fromListPage(e) ? jobs.snapshot(selectedId) : null));
+	ipcMain.on('apply:select', (e, id) => {
+		if (fromListPage(e)) select(Number(id));
+	});
+	ipcMain.on('apply:retry', (e, id) => {
+		if (!fromListPage(e)) return;
+		const job = jobs.get(Number(id));
+		if (!job || !['failed', 'unsupported', 'ready'].includes(job.state)) return;
+		closeView(job.id);
+		jobs.reset(job.id);
+		pump();
+	});
+	// Done with a job (marked applied, or not applying): close its page.
+	ipcMain.on('apply:remove', (e, id) => {
+		if (!fromListPage(e)) return;
+		const removed = Number(id);
+		if (!jobs.get(removed)) return;
+		closeView(removed);
+		jobs.remove(removed);
+		if (selectedId === removed) selectedId = jobs.ids()[0] ?? null;
+		showSelected();
+		pump();
+	});
+}
+
+module.exports = { registerApplyIpc };

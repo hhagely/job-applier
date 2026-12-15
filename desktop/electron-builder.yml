@@ -38,6 +38,9 @@ afterPack: scripts/fuses.mjs
 # tooling (electron, electron-builder). Keep runtime deps in "dependencies".
 files:
   - main.js
+  - apply.js
+  - apply-jobs.js
+  - apply-page.js
   - backend.js
   - backend-log.js
   - ipc.js

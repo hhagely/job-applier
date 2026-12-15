@@ -1,12 +1,16 @@
 <script lang="ts">
 	// The Queue's floating bulk-action bar: set a status (with a follow-up date for
 	// "applied") or the unemployment flag on every selected job through the page's
-	// form actions, plus the draft-list / copy / clear shortcuts the page owns.
+	// form actions, plus the draft-list / copy / clear shortcuts the page owns. In
+	// the desktop app it also opens the selected jobs' apply pages, filled in, in
+	// the Applications window (desktop/apply.js).
+	import { onMount } from 'svelte';
 	import { enhance } from '$app/forms';
 	import { invalidateAll } from '$app/navigation';
 	import { actionErrorMessage } from '$lib/actionResult';
 	import { APPLICATION_STATUSES, statusLabel, type ApplicationStatus } from '$lib/api';
 	import { defaultFollowupDate } from '$lib/date';
+	import { desktop } from '$lib/desktop';
 	import Icon from '$lib/Icon.svelte';
 	import { toast } from '$lib/toast.svelte';
 
@@ -41,6 +45,23 @@
 	// with the selection intact, which reads as "the app ignored my click"
 	// rather than "the database is busy, try again".
 	const BULK_FAILED = 'Could not apply that to the selected jobs.';
+
+	// Only the desktop app has the Applications window; the bridge is read after
+	// mount because the page is also rendered on the server.
+	let canFill = $state(false);
+	onMount(() => {
+		canFill = Boolean(desktop()?.apply);
+	});
+
+	async function fillApplications() {
+		const bridge = desktop()?.apply;
+		if (!bridge) return;
+		try {
+			await bridge.open(selectedIds);
+		} catch {
+			toast('Could not open the Applications window.');
+		}
+	}
 </script>
 
 <form
@@ -80,6 +101,16 @@
 	<button type="submit" formaction="?/bulkUnemployment" name="used" value="true" class="btn sm" disabled={submitting} title="Mark selected as used for an unemployment claim">✓ Unemployment</button>
 	<button type="submit" formaction="?/bulkUnemployment" name="used" value="false" class="btn sm ghost" disabled={submitting} title="Clear the unemployment flag on selected">Unmark</button>
 	<span class="action-sep" aria-hidden="true"></span>
+	{#if canFill}
+		<button
+			type="button"
+			class="btn sm"
+			onclick={fillApplications}
+			title="Open the selected jobs' application forms with your details filled in. You review and submit each one."
+		>
+			Fill {selectedIds.length === 1 ? 'application' : `${selectedIds.length} applications`}
+		</button>
+	{/if}
 	<button type="button" class="btn sm" onclick={onToggleDraftCart} title={allSelectedInCart ? 'Remove the selected jobs from the draft list' : 'Add the selected jobs to the draft list'}>
 		<Icon name="doc" size={13} stroke={2} /> {allSelectedInCart ? 'Remove from draft list' : 'Add to draft list'}
 	</button>

@@ -11,7 +11,7 @@
 	"main": "main.js",
 	"scripts": {
 		"start": "electron .",
-		"test": "node --test util.test.js",
+		"test": "node --test util.test.js apply-jobs.test.js",
 		"dist": "node scripts/dist.mjs",
 		"dev": "concurrently -k -n api,web,app -c blue,green,magenta \"npm:dev:api\" \"npm:dev:web\" \"npm:dev:app\"",
 		"dev:api": "node dev-backend.mjs",
@@ -30,6 +30,9 @@
 	"electronmon": {
 		"patterns": [
 			"main.js",
+			"apply.js",
+			"apply-jobs.js",
+			"apply-page.js",
 			"backend.js",
 			"backend-log.js",
 			"ipc.js",

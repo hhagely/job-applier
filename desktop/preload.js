@@ -20,6 +20,21 @@ contextBridge.exposeInMainWorld('desktop', {
 		pickFolder: (defaultPath) => ipcRenderer.invoke('backup:pickFolder', defaultPath),
 		pickFile: (defaultPath) => ipcRenderer.invoke('backup:pickFile', defaultPath)
 	},
+	// The Applications window (apply.js): `open` adds jobs to it (opening it if
+	// needed); the rest drive it from its own /apply page. `onEvent` streams the
+	// job list's state and returns an unsubscribe fn.
+	apply: {
+		open: (jobIds) => ipcRenderer.invoke('apply:open', jobIds),
+		getState: () => ipcRenderer.invoke('apply:state'),
+		onEvent: (cb) => {
+			const listener = (_e, payload) => cb(payload);
+			ipcRenderer.on('apply:event', listener);
+			return () => ipcRenderer.removeListener('apply:event', listener);
+		},
+		select: (jobId) => ipcRenderer.send('apply:select', jobId),
+		retry: (jobId) => ipcRenderer.send('apply:retry', jobId),
+		remove: (jobId) => ipcRenderer.send('apply:remove', jobId)
+	},
 	// Auto-update bridge (electron-updater lives in the main process). `onEvent`
 	// streams typed events (checking/available/not-available/progress/downloaded/
 	// error) and returns an unsubscribe fn; `getState` pulls the last event for a
