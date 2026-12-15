@@ -24,17 +24,22 @@ phase 1 (prepare):
   1. validate the version + a clean working tree,
   2. branch ``release/vX.Y.Z`` off the latest ``origin/main``,
   3. rewrite __version__ (src/job_applier/__init__.py) + version (pyproject.toml) +
-     uv.lock (the job-applier self-package) + stamp desktop/package.json, and commit
-     "Release vX.Y.Z",
-  4. push the branch and open a PR into ``main``.
+     uv.lock (the job-applier self-package) + stamp desktop/package.json, add a
+     ``## vX.Y.Z`` section to CHANGELOG.md (unless one is already there) seeded with
+     a TODO and the merged PR titles as raw material, and commit "Release vX.Y.Z",
+  4. push the branch and open a PR into ``main``. Before merging it, replace the
+     TODO with the user-facing notes (see the comment at the top of CHANGELOG.md).
 
 phase 2 (tag):
   1. fetch origin and verify ``origin/main`` is now at vX.Y.Z (i.e. the PR merged),
   2. verify the tag does not exist yet,
-  3. tag ``origin/main``'s commit ``vX.Y.Z`` and push the tag.
+  3. verify CHANGELOG.md on ``origin/main`` has finished notes for vX.Y.Z,
+  4. tag ``origin/main``'s commit ``vX.Y.Z`` and push the tag.
 
-After CI finishes, publish the resulting DRAFT release from the Releases page (see
-.github/release-notes-template.md).
+``release.py notes X.Y.Z`` prints that version's CHANGELOG.md section; release.yml
+uses it as the release body, which is what the in-app update popover shows under
+"What's new". After CI finishes, publish the resulting DRAFT release from the
+Releases page.
 """
 
 from __future__ import annotations
@@ -46,6 +51,7 @@ from pathlib import Path
 
 # Reuse the single-source-of-truth stamp logic.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import changelog  # noqa: E402
 import stamp_version  # noqa: E402
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -53,6 +59,8 @@ _INIT_REL = "src/job_applier/__init__.py"
 _INIT = _REPO_ROOT / _INIT_REL
 _PYPROJECT = _REPO_ROOT / "pyproject.toml"
 _UV_LOCK = _REPO_ROOT / "uv.lock"
+_CHANGELOG_REL = changelog.FILE_NAME
+_CHANGELOG = _REPO_ROOT / _CHANGELOG_REL
 _DEFAULT_BRANCH = "main"
 
 # X.Y.Z with an optional pre-release suffix (e.g. 0.2.0-rc1).
@@ -60,6 +68,7 @@ _VERSION_RE = re.compile(r"^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$")
 _VERSION_ASSIGN_RE = re.compile(r'^__version__\s*=\s*["\']([^"\']+)["\']', re.MULTILINE)
 _PLAIN_VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 _BUMP_KINDS = ("major", "minor", "patch")
+
 
 
 def _die(msg: str) -> "None":
@@ -148,6 +157,16 @@ def _bumped(current: str, kind: str) -> str:
     return f"{major}.{minor}.{patch + 1}"
 
 
+def _merged_titles(ref: str) -> list[str]:
+    """PR titles merged into *ref* since the last tag (empty if none can be found)."""
+    try:
+        last = _git("describe", "--tags", "--abbrev=0", ref, capture=True)
+    except subprocess.CalledProcessError:
+        return []
+    log = _git("log", "--first-parent", f"--format={changelog.LOG_FORMAT}", f"{last}..{ref}", capture=True)
+    return changelog.titles_from_log(log)
+
+
 def _take_bump(args: list[str]) -> str | None:
     """Pop a ``--bump KIND`` pair out of *args* (mutating it); None if absent."""
     if "--bump" not in args:
@@ -215,6 +234,7 @@ def prepare(argv: list[str]) -> int:
         print(f"[dry-run] would prepare release {tag} (origin/{_DEFAULT_BRANCH} is at {current}). Would:")
         print(f"  1. branch {branch} off origin/{_DEFAULT_BRANCH}")
         print(f"  2. bump to {version} in __init__.py, pyproject.toml, uv.lock, desktop/package.json")
+        print(f"     and add a v{version} section to {_CHANGELOG_REL} if it has none")
         print(f"  3. commit 'Release {tag}', push {branch}, open a PR into {_DEFAULT_BRANCH}")
         print(f"then, after the PR merges: make release-tag VERSION={version}")
         print("nothing was committed, pushed, or tagged.")
@@ -253,7 +273,12 @@ def prepare(argv: list[str]) -> int:
             'job-applier version in uv.lock',
         )
         stamp_version.stamp()  # desktop/package.json
-        _git("add", _INIT_REL, "pyproject.toml", "uv.lock", "desktop/package.json")
+        notes = _CHANGELOG.read_text(encoding="utf-8") if _CHANGELOG.exists() else ""
+        needs_notes = changelog.section(notes, version) is None
+        if needs_notes:
+            scaffold = changelog.scaffold(version, _merged_titles("HEAD"))
+            _CHANGELOG.write_text(changelog.with_section(notes, scaffold), encoding="utf-8")
+        _git("add", _INIT_REL, "pyproject.toml", "uv.lock", "desktop/package.json", _CHANGELOG_REL)
         _git("commit", "-m", f"Release {tag}")
         _git("push", "-u", "origin", branch)
         print(f"pushed {branch} with the {version} bump")
@@ -262,6 +287,10 @@ def prepare(argv: list[str]) -> int:
         body = (
             f"Version bump to **{version}** "
             "(`__init__.py`, `pyproject.toml`, `uv.lock`, `desktop/package.json`).\n\n"
+            f"Before merging, write the v{version} notes in `{_CHANGELOG_REL}`: only what "
+            "a user of the app would notice (new features, fixed bugs, changed behavior), "
+            "in plain words. They become the release text and the update popover's "
+            "\"What's new\". Leave out refactors, tests, CI and docs.\n\n"
             f"After this merges, tag the release: `make release-tag VERSION={version}`."
         )
         try:
@@ -291,6 +320,8 @@ def prepare(argv: list[str]) -> int:
         raise
 
     _git("checkout", start)  # the bump is safe on the pushed branch; return to where we were
+    if needs_notes:
+        print(f"\nwrite the user-facing notes in {_CHANGELOG_REL} on {branch} before merging.")
     print(
         f"\nprepared {tag}. Merge the PR, then run:\n"
         f"  make release-tag VERSION={version}"
@@ -315,6 +346,13 @@ def tag_release(argv: list[str]) -> int:
             f"origin/{_DEFAULT_BRANCH} is at version {main_version}, not {version}; "
             f"merge the release PR first (make release VERSION={version})"
         )
+    try:
+        notes = _git("show", f"origin/{_DEFAULT_BRANCH}:{_CHANGELOG_REL}", capture=True)
+    except subprocess.CalledProcessError:
+        notes = ""
+    problem = changelog.problem(notes, version)
+    if problem:
+        _die(f"{problem} on origin/{_DEFAULT_BRANCH}; write the user-facing notes, merge, then re-run")
     sha = _git("rev-parse", f"origin/{_DEFAULT_BRANCH}", capture=True)
 
     if dry_run:
@@ -334,15 +372,33 @@ def tag_release(argv: list[str]) -> int:
     return 0
 
 
+def print_notes(argv: list[str]) -> int:
+    """Print CHANGELOG.md's section for a version: the release body release.yml uses."""
+    if len(argv) != 1:
+        _die("usage: release.py notes X.Y.Z")
+    version = argv[0].lstrip("vV")
+    text = _CHANGELOG.read_text(encoding="utf-8") if _CHANGELOG.exists() else ""
+    problem = changelog.problem(text, version)
+    if problem:
+        _die(problem)
+    # release.yml redirects this to a file on every OS. Windows would write it in
+    # the locale code page (or fail on a character it lacks), and gh reads UTF-8.
+    sys.stdout.reconfigure(encoding="utf-8")
+    print(changelog.section(text, version))
+    return 0
+
+
 def main(argv: list[str]) -> int:
     if len(argv) < 2 or argv[1] in {"-h", "--help"}:
-        _die("usage: release.py {prepare X.Y.Z|--bump KIND | tag X.Y.Z} [--dry-run]")
+        _die("usage: release.py {prepare X.Y.Z|--bump KIND | tag X.Y.Z | notes X.Y.Z} [--dry-run]")
     sub, rest = argv[1], argv[2:]
     if sub == "prepare":
         return prepare(rest)
     if sub == "tag":
         return tag_release(rest)
-    _die(f"unknown subcommand '{sub}' (expected 'prepare' or 'tag')")
+    if sub == "notes":
+        return print_notes(rest)
+    _die(f"unknown subcommand '{sub}' (expected 'prepare', 'tag' or 'notes')")
     return 2  # unreachable; _die raises
 
 

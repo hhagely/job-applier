@@ -1,6 +1,7 @@
 // Auto-update (electron-updater) and the renderer's updater IPC.
 //
-// Two-phase, user-driven update (matches the design): check on launch, show the
+// Two-phase, user-driven update (matches the design): check at launch, hourly while
+// the app is open, and on wake from sleep (backgroundCheck), show the
 // titlebar pill when a release exists, and let the user tap Download → Restart.
 // electron-updater reads app-update.yml (generated from the electron-builder
 // `publish` block) to find the feed and verifies the installer's sha512 against
@@ -8,17 +9,19 @@
 // the README documents. Both Linux targets self-update: AppImage swaps the file,
 // and the .deb installs via dpkg behind a polkit prompt (electron-builder marks
 // deb as auto-updatable and writes its entry into latest-linux.yml). A machine with
-// neither dpkg nor apt is the case that errors, and it surfaces as a toast.
+// neither dpkg nor apt is the case that errors: a check the user starts surfaces it
+// as a toast, while a background check only logs it.
 //
 // The main process owns electron-updater and streams typed events to the renderer
 // (updater:event), also caching the latest in lastUpdaterEvent so a window that
 // mounts after an event can pull current state via updater:state. The renderer
 // (web/src/lib/updater.svelte.ts) turns them into the pill + popover + Settings card.
 
-const { app, ipcMain } = require('electron');
+const { app, ipcMain, powerMonitor } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const { stopBackend } = require('./backend');
 const { isDev } = require('./paths');
+const { backgroundCheckDue, normalizeNotes, sendsUpdaterEvent } = require('./update-policy');
 
 // Last auto-update event pushed to the renderer, cached so a window that loads
 // (or reloads) after an event still gets the current state via `updater:state`.
@@ -26,6 +29,30 @@ let lastUpdaterEvent = { type: 'idle' };
 // Returns the main window (or null); set by registerUpdaterIpc, since main.js
 // owns the window and may replace it.
 let getMainWindow = () => null;
+
+// Background checks: launch, then every CHECK_INTERVAL_MS while the app stays open,
+// and on wake from sleep once that long has passed (a timer doesn't tick while the
+// machine sleeps). electron-updater reads GitHub's releases.atom, not the rate-
+// limited API, so hourly is cheap.
+const CHECK_INTERVAL_MS = 60 * 60 * 1000;
+let lastCheckAt = 0;
+// True while a background check runs. Its 'checking' and 'error' events aren't sent:
+// being offline for an afternoon mustn't toast "Update error" every hour, and a
+// failed check mustn't replace a cached 'available' and hide the pill. A check the
+// user asks for clears it, so their check always reports.
+let quietCheck = false;
+// Checks and downloads the user started that haven't settled. A background check
+// waits for them, so it can't share (and silence) their electron-updater promise.
+let userOpsInFlight = 0;
+
+async function asUserOp(fn) {
+	userOpsInFlight += 1;
+	try {
+		return await fn();
+	} finally {
+		userOpsInFlight -= 1;
+	}
+}
 
 const send = (type, payload = {}) => {
 	lastUpdaterEvent = { type, ...payload };
@@ -56,21 +83,6 @@ function pickInfo(info) {
 	};
 }
 
-// releaseNotes may be a string (HTML) or an array of {version, note}; normalize to
-// a plain string[] the "What's new" list can render.
-function normalizeNotes(rn) {
-	if (!rn) return [];
-	if (Array.isArray(rn)) {
-		return rn.map((r) => String((r && r.note) || '').replace(/<[^>]+>/g, '').trim()).filter(Boolean);
-	}
-	return String(rn)
-		.replace(/<\/li>/gi, '\n')
-		.replace(/<[^>]+>/g, '')
-		.split('\n')
-		.map((s) => s.trim())
-		.filter(Boolean);
-}
-
 function initAutoUpdater() {
 	// electron-updater no-ops in dev ("application is not packed", checkForUpdates
 	// resolves null) because there's no app-update.yml, so the whole flow is
@@ -82,19 +94,45 @@ function initAutoUpdater() {
 	autoUpdater.autoDownload = false;
 	autoUpdater.autoInstallOnAppQuit = true;
 
-	autoUpdater.on('checking-for-update', () => send('checking'));
+	autoUpdater.on('checking-for-update', () => {
+		if (sendsUpdaterEvent('checking', quietCheck)) send('checking');
+	});
 	autoUpdater.on('update-available', (info) => send('available', { info: pickInfo(info) }));
 	autoUpdater.on('update-not-available', (info) => send('not-available', { info: pickInfo(info) }));
 	autoUpdater.on('download-progress', (p) => send('progress', { percent: (p && p.percent) || 0 }));
 	autoUpdater.on('update-downloaded', (info) => send('downloaded', { info: pickInfo(info) }));
 	// Fail soft: a feed error / rate-limit / non-updatable package (.deb) must never
 	// crash the app — it surfaces as an error toast and the UI recovers.
-	autoUpdater.on('error', (err) => send('error', { message: errText(err) }));
+	autoUpdater.on('error', (err) => {
+		if (sendsUpdaterEvent('error', quietCheck)) send('error', { message: errText(err) });
+		else console.warn('[updater] background check failed:', errText(err));
+	});
 
-	// Quiet launch check: the pill only appears on 'available', and the renderer
-	// only toasts "you're on the latest version" for a check the user asked for,
-	// so this never nags when up to date.
-	autoUpdater.checkForUpdates().catch((err) => send('error', { message: errText(err) }));
+	// The pill only appears on 'available', and the renderer only toasts "you're on
+	// the latest version" for a check the user asked for, so these never nag.
+	backgroundCheck();
+	setInterval(() => backgroundCheck(), CHECK_INTERVAL_MS);
+	powerMonitor.on('resume', () => backgroundCheck(CHECK_INTERVAL_MS));
+}
+
+// `minGapMs`: see backgroundCheckDue in update-policy.js.
+async function backgroundCheck(minGapMs = 0) {
+	const due = backgroundCheckDue({
+		lastEventType: lastUpdaterEvent.type,
+		msSinceLastCheck: Date.now() - lastCheckAt,
+		minGapMs,
+		busy: userOpsInFlight > 0
+	});
+	if (!due) return;
+	lastCheckAt = Date.now();
+	quietCheck = true;
+	try {
+		await autoUpdater.checkForUpdates();
+	} catch {
+		/* reported (quietly) by the 'error' listener */
+	} finally {
+		quietCheck = false;
+	}
 }
 
 // Renderer-driven controls. `state`/`check`/`download` are request/response (invoke);
@@ -114,12 +152,14 @@ function registerUpdaterIpc(mainWindowGetter) {
 			send('error', { message: 'Updates are only available in the packaged app.' });
 			return lastUpdaterEvent;
 		}
-		await autoUpdater.checkForUpdates();
+		quietCheck = false;
+		lastCheckAt = Date.now();
+		await asUserOp(() => autoUpdater.checkForUpdates());
 		return lastUpdaterEvent;
 	});
 	ipcMain.handle('updater:download', async () => {
 		if (isDev) throw new Error('Updates are only available in the packaged app.');
-		await autoUpdater.downloadUpdate();
+		await asUserOp(() => autoUpdater.downloadUpdate());
 	});
 	ipcMain.on('updater:install', async () => {
 		if (isDev) return;

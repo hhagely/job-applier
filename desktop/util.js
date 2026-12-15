@@ -130,6 +130,7 @@ function isPrintRequest(req, secretPath) {
 	return req.method === 'POST' && req.url === secretPath && type === 'application/json';
 }
 
+
 module.exports = {
 	freePort,
 	isPrintableUrl,
