@@ -6,6 +6,8 @@ const {
 	MAX_JOBS,
 	isWebUrl,
 	parseJobIds,
+	questionKey,
+	textFields,
 	uploadName
 } = require('./apply-jobs');
 
@@ -74,4 +76,36 @@ test('uploadName takes the plan name only when it is a plain .pdf file name', ()
 	assert.equal(uploadName('a\\b.pdf', disk), 'resume.pdf');
 	assert.equal(uploadName('notes.exe', disk), 'resume.pdf');
 	assert.equal(uploadName(undefined, disk), 'resume.pdf');
+});
+
+test('questionKey matches the backend: lowercase words only', () => {
+	assert.equal(questionKey('Why do you want to work at Acme?*'), 'why do you want to work at acme');
+	assert.equal(questionKey(null), '');
+});
+
+test("textFields maps a plan's typed-answer questions to their fields", () => {
+	const plan = {
+		steps: [
+			{ kind: 'text', field_id: 'email', label: 'Email' },
+			{ kind: 'text', field_id: 'question_3', label: 'Why us?' },
+			{ kind: 'combobox', field_id: 'question_4', label: 'Sponsorship?' }
+		],
+		needs_you: [
+			{ label: 'Tell us about a system you scaled.', field_id: 'question_5' },
+			{ label: 'Resume/CV', field_id: null }
+		]
+	};
+	assert.deepEqual(textFields(plan), {
+		email: 'email',
+		'why us': 'question_3',
+		'tell us about a system you scaled': 'question_5'
+	});
+	assert.deepEqual(textFields(null), {});
+});
+
+test("the snapshot keeps the field map in the main process", () => {
+	const jobs = new ApplyJobs();
+	jobs.add([1]);
+	jobs.get(1).textFields = { 'why us': 'question_3' };
+	assert.equal('textFields' in jobs.snapshot(1).jobs[0], false);
 });

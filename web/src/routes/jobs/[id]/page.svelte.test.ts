@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { Draft, JobDetail } from '$lib/api';
+import type { Draft, JobDetail, JobQuestions } from '$lib/api';
 
 vi.mock('$app/forms', () => ({ enhance: () => ({}) }));
 vi.mock('$app/navigation', () => ({ invalidateAll: vi.fn() }));
@@ -47,6 +47,7 @@ function data(overrides = {}) {
 		counts: { jobs: 1, queue: 1, followups: 0, strong: 0 },
 		profiles: [],
 		profile: null,
+		questions: Promise.resolve(null) as Promise<JobQuestions | null>,
 		...overrides
 	};
 }

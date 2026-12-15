@@ -267,6 +267,32 @@ export interface Draft {
 	cover_letter_md?: string | null;
 }
 
+/** One written question on a job's application, with its answer
+ *  (GET /api/jobs/{id}/questions). */
+export interface JobQuestion {
+	question: string;
+	required: boolean;
+	/** On the job's form (read from the job site), not only asked about by hand. */
+	on_form: boolean;
+	/** A text area rather than a one-line box. */
+	multiline: boolean;
+	/** The answer saved for the job, else the saved Q&A list's (`from_saved`). */
+	answer: string | null;
+	/** What the AI said to add or check. */
+	note: string | null;
+	from_saved: boolean;
+	/** The question is in the saved question-and-answer list. */
+	saved_for_later: boolean;
+	updated_at: string | null;
+}
+
+export interface JobQuestions {
+	/** Whether the job's form was read; when not, `reason` says why. */
+	form_read: boolean;
+	reason: string | null;
+	questions: JobQuestion[];
+}
+
 export interface SearchProfile {
 	id: number | null;
 	name: string;
@@ -899,6 +925,59 @@ export const api = {
 		call<{ task_id: string }>(fetchFn, base, `/api/jobs/${jobId}/ai/draft`, {
 			method: 'POST'
 		}),
+
+	/** The job's written questions and their answers. `profileId` reads another
+	 *  profile's (the Applications window's batch profile). */
+	getJobQuestions: (fetchFn: FetchFn, base: string, jobId: number, profileId?: number | null) =>
+		call<JobQuestions>(
+			fetchFn,
+			base,
+			`/api/jobs/${jobId}/questions${profileId ? `?profile_id=${profileId}` : ''}`
+		),
+
+	/** Start drafting an answer to one question; it's saved for the job when done. */
+	startAnswer: (
+		fetchFn: FetchFn,
+		base: string,
+		jobId: number,
+		body: { question: string; multiline: boolean; profile_id?: number | null }
+	) =>
+		call<{ task_id: string }>(fetchFn, base, `/api/jobs/${jobId}/ai/answer`, {
+			method: 'POST',
+			body: JSON.stringify(body)
+		}),
+
+	/** Save the person's answer, and add it to / take it out of the saved Q&A list. */
+	saveAnswer: (
+		fetchFn: FetchFn,
+		base: string,
+		jobId: number,
+		body: {
+			question: string;
+			answer: string;
+			/** Undefined leaves the saved Q&A list alone. */
+			save_for_later?: boolean;
+			profile_id?: number | null;
+		}
+	) =>
+		call<JobQuestion>(fetchFn, base, `/api/jobs/${jobId}/answers`, {
+			method: 'PUT',
+			body: JSON.stringify(body)
+		}),
+
+	/** Drop the job's saved answer to one question (the saved Q&A list is left alone). */
+	deleteAnswer: (
+		fetchFn: FetchFn,
+		base: string,
+		jobId: number,
+		question: string,
+		profileId?: number | null
+	) =>
+		callDelete(
+			fetchFn,
+			base,
+			`/api/jobs/${jobId}/answers?question=${encodeURIComponent(question)}${profileId ? `&profile_id=${profileId}` : ''}`
+		),
 
 	startDraftBatch: (fetchFn: FetchFn, base: string, job_ids: number[]) =>
 		call<{ task_id: string }>(fetchFn, base, '/api/ai/draft-batch', {

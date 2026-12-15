@@ -18,12 +18,23 @@ const { app, BrowserWindow, WebContentsView, ipcMain, session, shell } = require
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const page = require('./apply-page');
-const { ApplyJobs, isWebUrl, parseJobIds, uploadName } = require('./apply-jobs');
+const {
+	ApplyJobs,
+	isWebUrl,
+	parseJobIds,
+	questionKey,
+	textFields,
+	uploadName
+} = require('./apply-jobs');
 const { registerExternalLinks } = require('./links');
 
 const PARTITION = 'persist:apply';
-// The job list's width; the apply page fills the rest of the window.
-const LIST_WIDTH = 340;
+// The job list's width; the apply page fills the rest of the window. Wide enough
+// to edit a drafted answer in.
+const LIST_WIDTH = 400;
+// The longest answer Insert types: a copy of job_answers.ANSWER_MAX_CHARS, the
+// backend's cap on a saved answer.
+const MAX_ANSWER_CHARS = 5000;
 // How long to wait for an apply page's form, and for a dropdown's options.
 const FORM_TIMEOUT_MS = 20000;
 const OPTION_TIMEOUT_MS = { combobox: 3000, location: 5000 };
@@ -220,7 +231,8 @@ async function runJob(job) {
 		if (!isWebUrl(plan.apply_url)) throw new Error('The posting has no web address to open.');
 		job.url = plan.apply_url;
 		job.hasDraft = Boolean(plan.has_draft);
-		job.needsYou = [...(plan.needs_you ?? [])];
+		job.needsYou = (plan.needs_you ?? []).map((q) => ({ label: q.label, required: q.required }));
+		job.textFields = textFields(plan);
 		emit();
 
 		const view = makeView(job);
@@ -380,6 +392,34 @@ async function fill(job, contents, steps) {
 	}
 }
 
+// Type an answer the person approved on the list page into the open form's
+// field for that question. The question is looked up in the job's plan, so the
+// list page can only reach the form's own typed-answer fields.
+async function insertAnswer(id, label, text) {
+	const job = jobs.get(id);
+	const view = views.get(id);
+	if (!job || !view || view.webContents.isDestroyed()) {
+		return { ok: false, message: 'That application is no longer open.' };
+	}
+	const key = questionKey(label);
+	const fieldId = job.textFields[key];
+	if (!fieldId) {
+		return { ok: false, message: "Couldn't find that question on the form. Paste the answer in yourself." };
+	}
+	let result;
+	try {
+		result = await evalIn(view.webContents, page.call(page.setText, fieldId, text));
+	} catch {
+		result = null;
+	}
+	if (!result?.ok) {
+		return { ok: false, message: "The form didn't take the answer. Paste it in yourself." };
+	}
+	job.needsYou = job.needsYou.filter((q) => questionKey(q.label) !== key);
+	emit();
+	return { ok: true };
+}
+
 // ---------------------------------------------------------------- submitted?
 
 async function checkSubmitted(id) {
@@ -427,6 +467,13 @@ function registerApplyIpc(options) {
 		closeView(job.id);
 		jobs.reset(job.id);
 		pump();
+	});
+	ipcMain.handle('apply:insert', (e, id, label, text) => {
+		if (!fromListPage(e)) return { ok: false, message: 'Not allowed.' };
+		if (typeof label !== 'string' || typeof text !== 'string' || text.length > MAX_ANSWER_CHARS) {
+			return { ok: false, message: 'That answer is too long to insert.' };
+		}
+		return insertAnswer(Number(id), label, text);
 	});
 	// Done with a job (marked applied, or not applying): close its page.
 	ipcMain.on('apply:remove', (e, id) => {

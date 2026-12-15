@@ -393,6 +393,33 @@ class BlacklistedCompany(SQLModel, table=True):
     created_at: datetime = Field(default_factory=_utcnow)
 
 
+class JobAnswer(SQLModel, table=True):
+    """One profile's answer to one written question on one job's application
+    ("Why do you want to work here?"), drafted by the AI or typed by the person.
+
+    ``question`` keeps the form's wording; ``question_key`` is it normalized
+    (``autofill.answers.normalize``), so the same question asked twice is one
+    row. A saved answer is typed into its field when the form is filled.
+    Profile-scoped like ``Application``. Brand-new table, so ``create_all``
+    makes it with no ALTER.
+    """
+
+    __table_args__ = (
+        Index("ux_jobanswer_profile_job_question", "profile_id", "job_id", "question_key", unique=True),
+    )
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    job_id: int = Field(foreign_key="jobposting.id", index=True)
+    profile_id: int = Field(foreign_key="searchprofile.id", index=True)
+    question: str
+    question_key: str
+    answer: str
+    # What the AI said it couldn't back up from the resume, for the person to
+    # fill in; None for an answer the person typed.
+    note: Optional[str] = None
+    updated_at: datetime = Field(default_factory=_utcnow)
+
+
 _engine = None
 
 

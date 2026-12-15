@@ -92,6 +92,13 @@ export interface DesktopApply {
 	retry: (jobId: number) => void;
 	/** Close a job's page and drop it from the list. */
 	remove: (jobId: number) => void;
+	/** Type `text` into the open form's field for `question` (a typed-answer
+	 * question from the job's fill plan). */
+	insert: (
+		jobId: number,
+		question: string,
+		text: string
+	) => Promise<{ ok: true } | { ok: false; message: string }>;
 }
 
 export interface DesktopBridge {
