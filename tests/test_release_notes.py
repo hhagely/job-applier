@@ -52,6 +52,8 @@ def test_section_is_the_versions_body_without_comments():
     assert release.changelog_section(_CHANGELOG, "0.8.0") == "- Older thing"
     assert release.changelog_section(_CHANGELOG, "0.8.0-rc1") == "- rc note"
     assert release.changelog_section(_CHANGELOG, "0.7.0") is None
+    # A heading inside a comment is guidance, not a section.
+    assert release.changelog_section(_CHANGELOG, "9.9.9") is None
 
 
 @pytest.mark.parametrize(
@@ -69,7 +71,7 @@ def test_unfinished_notes_are_refused(text, reason):
 def test_scaffold_goes_above_the_newest_section_and_is_unfinished():
     scaffold = release.scaffold_section("1.0.0", ["Refactor things", "Add a feature"])
     text = release.with_section(_CHANGELOG, scaffold)
-    assert text.index("## v1.0.0") < text.index("## v0.9.0")
+    assert text.index("-->") < text.index("## v1.0.0") < text.index("## v0.9.0")
     assert release.changelog_section(text, "0.9.0") == "### New\n- Thing one"
     assert "TODO" in release.notes_problem(text, "1.0.0")
     # The PR titles are raw material inside a comment, never the release text.
@@ -102,3 +104,10 @@ def test_notes_are_printed_as_utf8_whatever_the_locale(tmp_path):
         check=True,
     ).stdout
     assert out.decode("utf-8").strip() == "- Arrows → and “quotes”"
+
+
+@pytest.mark.parametrize("text", ["", "# Changelog\n\n<!-- guidance\n## v0.1.0 -->\n"])
+def test_scaffold_is_appended_when_there_is_no_section_yet(text):
+    result = release.with_section(text, release.scaffold_section("1.0.0", []))
+    assert result.rstrip().endswith("-->")
+    assert "TODO" in release.notes_problem(result, "1.0.0")

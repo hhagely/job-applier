@@ -162,6 +162,15 @@ def _bumped(current: str, kind: str) -> str:
     return f"{major}.{minor}.{patch + 1}"
 
 
+def _masked(text: str) -> str:
+    """*text* with HTML comments blanked out, offsets unchanged.
+
+    Headings are searched in this, so a ``## vX.Y.Z`` written inside a comment
+    (the guidance at the top of CHANGELOG.md, say) is never taken for a section.
+    """
+    return _HTML_COMMENT_RE.sub(lambda m: re.sub(r"[^\n]", " ", m.group()), text)
+
+
 def changelog_section(text: str, version: str) -> str | None:
     """The body of CHANGELOG.md's ``## vX.Y.Z`` section, comments removed, or None.
 
@@ -169,12 +178,12 @@ def changelog_section(text: str, version: str) -> str | None:
     which the update popover reads.
     """
     heading = re.compile(rf"^## v?{re.escape(version)}(?=[ \t]|$).*$", re.MULTILINE)
-    m = heading.search(text)
+    masked = _masked(text)
+    m = heading.search(masked)
     if not m:
         return None
-    rest = text[m.end() :]
-    nxt = _VERSION_HEADING_RE.search(rest)
-    body = rest[: nxt.start()] if nxt else rest
+    nxt = _VERSION_HEADING_RE.search(masked, m.end())
+    body = text[m.end() : nxt.start() if nxt else len(text)]
     return _HTML_COMMENT_RE.sub("", body).strip()
 
 
@@ -203,7 +212,7 @@ def scaffold_section(version: str, titles: list[str]) -> str:
 
 def with_section(text: str, section: str) -> str:
     """*text* with *section* inserted above the newest version's section."""
-    m = _VERSION_HEADING_RE.search(text)
+    m = _VERSION_HEADING_RE.search(_masked(text))
     if not m:
         return text.rstrip("\n") + "\n\n" + section
     return text[: m.start()] + section + "\n" + text[m.start() :]
