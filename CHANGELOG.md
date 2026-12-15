@@ -19,7 +19,14 @@ the TODO is replaced. The newest version goes first.
 
 ## v0.10.0
 
-- TODO: replace with the user-facing notes for this release.
+### New
+- Draft answers to an application's written questions ("Why do you want to work here?"): the job page and the Applications window list them, and **Draft with AI** writes an answer from your resume that you can edit. Anything your resume can't back up is flagged for you to add.
+- Saved answers are filled into the form when the application opens, and **Insert into form** puts an edited answer into the open page.
+- **Save for later forms** adds an answer to your saved answers in Application details, so the same question is filled on other applications.
+
+### Changed
+- The app checks for updates every hour while it's open, not only at launch, and no longer shows an error when it's offline.
+- "What's new" in the update popup lists the changes you'll notice, instead of internal change titles.
 
 <!-- Merged since the last release (raw material, not the notes):
   - Write user-facing release notes and check for updates hourly
