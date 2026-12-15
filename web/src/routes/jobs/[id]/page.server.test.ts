@@ -4,7 +4,7 @@ import { isHttpError } from '@sveltejs/kit';
 vi.mock('$lib/apiBase.server', () => ({ serverApiBase: () => 'http://test' }));
 
 const { api } = vi.hoisted(() => ({
-	api: { getJob: vi.fn(), getDraft: vi.fn(), getScoreHistory: vi.fn() }
+	api: { getJob: vi.fn(), getDraft: vi.fn(), getScoreHistory: vi.fn(), getJobQuestions: vi.fn() }
 }));
 vi.mock('$lib/api', async (importOriginal) => ({
 	...(await importOriginal<typeof import('$lib/api')>()),
@@ -31,6 +31,7 @@ beforeEach(() => {
 	for (const fn of Object.values(api)) fn.mockReset();
 	api.getDraft.mockResolvedValue(null);
 	api.getScoreHistory.mockResolvedValue([]);
+	api.getJobQuestions.mockResolvedValue({ form_read: false, reason: 'n/a', questions: [] });
 });
 
 describe('/jobs/[id] load', () => {
@@ -66,5 +67,12 @@ describe('/jobs/[id] load', () => {
 		api.getJob.mockResolvedValue({ id: 7, duplicate_of: null });
 		expect((await runLoad('7')).canonical).toBeNull();
 		expect(api.getJob).toHaveBeenCalledTimes(1);
+	});
+
+	it("streams the form's questions, and a failure leaves them empty", async () => {
+		api.getJob.mockResolvedValue({ id: 7, duplicate_of: null });
+		api.getJobQuestions.mockRejectedValue(new ApiError('x', 502, 'unreachable'));
+		const data = await runLoad('7');
+		expect(await data.questions).toBeNull();
 	});
 });

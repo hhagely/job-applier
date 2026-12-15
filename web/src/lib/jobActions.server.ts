@@ -81,6 +81,51 @@ export function jobActions(source: JobIdSource) {
 		generateDraft: withJob(source, async ({ event, id }) => {
 			const { task_id } = await api.startDraft(event.fetch, serverApiBase(), id);
 			return { ok: true, task_id, kind: 'draft' as const };
+		}),
+
+		...answerActions(source)
+	};
+}
+
+/** The question a form names, trimmed; null when blank. */
+function formQuestion(form: FormData): string | null {
+	const q = String(form.get('question') ?? '').trim();
+	return q || null;
+}
+
+/** The answer actions (JobQuestionsCard): draft one with the AI, save the
+ *  person's text, or drop it. An optional `profile_id` field names the profile
+ *  whose answers these are (the Applications window's batch profile). */
+export function answerActions(source: JobIdSource) {
+	return {
+		draftAnswer: withJob(source, async ({ event, form, id }) => {
+			const question = formQuestion(form);
+			if (question === null) return fail(400, { error: 'Type the question first.' });
+			const { task_id } = await api.startAnswer(event.fetch, serverApiBase(), id, {
+				question,
+				multiline: form.get('multiline') !== 'false',
+				profile_id: formId(form, 'profile_id')
+			});
+			return { ok: true, task_id, kind: 'answer' as const };
+		}),
+
+		saveAnswer: withJob(source, async ({ event, form, id }) => {
+			const question = formQuestion(form);
+			if (question === null) return fail(400, { error: 'Type the question first.' });
+			const saved = await api.saveAnswer(event.fetch, serverApiBase(), id, {
+				question,
+				answer: String(form.get('answer') ?? ''),
+				save_for_later: form.get('save_for_later') === 'on',
+				profile_id: formId(form, 'profile_id')
+			});
+			return { ok: true, saved };
+		}),
+
+		deleteAnswer: withJob(source, async ({ event, form, id }) => {
+			const question = formQuestion(form);
+			if (question === null) return fail(400, { error: 'invalid question' });
+			await api.deleteAnswer(event.fetch, serverApiBase(), id, question, formId(form, 'profile_id'));
+			return { ok: true };
 		})
 	};
 }

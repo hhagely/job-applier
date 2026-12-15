@@ -20,7 +20,8 @@ const KIND_LABELS: Record<string, { running: string; done: string }> = {
 	score_pending: { running: 'Scoring', done: 'Scored' },
 	draft: { running: 'Drafting', done: 'Drafted' },
 	draft_batch: { running: 'Drafting', done: 'Drafted' },
-	suggest_roles: { running: 'Suggesting roles', done: 'Suggested roles' }
+	suggest_roles: { running: 'Suggesting roles', done: 'Suggested roles' },
+	answer: { running: 'Drafting an answer', done: 'Drafted an answer' }
 };
 
 export function taskLabel(kind: string): { running: string; done: string } {

@@ -4,7 +4,14 @@ import type { RequestEvent } from '@sveltejs/kit';
 vi.mock('$lib/apiBase.server', () => ({ serverApiBase: () => 'http://test' }));
 
 const { api } = vi.hoisted(() => ({
-	api: { getJob: vi.fn(), setStatus: vi.fn(), listSearchProfiles: vi.fn() }
+	api: {
+		getJob: vi.fn(),
+		setStatus: vi.fn(),
+		listSearchProfiles: vi.fn(),
+		getJobQuestions: vi.fn(),
+		saveAnswer: vi.fn(),
+		startAnswer: vi.fn()
+	}
 }));
 vi.mock('$lib/api', async (importOriginal) => ({
 	...(await importOriginal<typeof import('$lib/api')>()),
@@ -24,6 +31,8 @@ async function runLoad(query: string) {
 	})) as {
 		jobs: { id: number; company: string | null; status: string | null }[];
 		missing: number[];
+		profileId: number | null;
+		questions: Promise<Record<number, unknown>>;
 	};
 }
 
@@ -37,6 +46,7 @@ function markApplied(form: [string, string][]) {
 
 beforeEach(() => {
 	for (const fn of Object.values(api)) fn.mockReset();
+	api.getJobQuestions.mockResolvedValue({ form_read: true, reason: null, questions: [] });
 	api.listSearchProfiles.mockResolvedValue([
 		{ id: 1, name: 'Ada', is_active: true },
 		{ id: 2, name: 'Grace', is_active: false }
@@ -67,7 +77,89 @@ describe('apply load', () => {
 	it('loads nothing without ids', async () => {
 		const data = await runLoad('');
 		expect(api.getJob).not.toHaveBeenCalled();
-		expect(data).toEqual({ jobs: [], missing: [], profileId: null });
+		expect(data).toMatchObject({ jobs: [], missing: [], profileId: null });
+		expect(await data.questions).toEqual({});
+	});
+
+	it("streams each job's questions for the batch's profile, a failure as null", async () => {
+		api.getJob.mockImplementation(async (_f: unknown, _b: string, id: number) => ({
+			id,
+			title: `Role ${id}`,
+			url: `https://example.com/${id}`,
+			company: null,
+			application: null
+		}));
+		const listed = { form_read: true, reason: null, questions: [] };
+		api.getJobQuestions.mockImplementation(async (_f: unknown, _b: string, id: number) => {
+			if (id === 2) throw new ApiError('down', 502, 'unreachable');
+			return listed;
+		});
+		const data = await runLoad('?ids=1,2&profile=4');
+		expect(await data.questions).toEqual({ 1: listed, 2: null });
+		expect(api.getJobQuestions).toHaveBeenCalledWith(expect.anything(), 'http://test', 1, 4);
+	});
+});
+
+function post(action: string, form: [string, string][]) {
+	const fd = new FormData();
+	for (const [k, v] of form) fd.append(k, v);
+	const request = new Request(`http://app/apply?/${action}`, { method: 'POST', body: fd });
+	const e = { request, fetch: vi.fn(), params: {} } as unknown as RequestEvent;
+	return (actions[action] as (e: RequestEvent) => Promise<unknown>)(e);
+}
+
+describe('answer actions', () => {
+	it("saves an answer to the batch's profile", async () => {
+		api.saveAnswer.mockResolvedValue({ question: 'Why us?', answer: 'Because.' });
+		const result = await post('saveAnswer', [
+			['job_id', '5'],
+			['question', ' Why us? '],
+			['answer', 'Because.'],
+			['save_for_later', 'on'],
+			['profile_id', '2']
+		]);
+		expect(api.saveAnswer).toHaveBeenCalledWith(expect.anything(), 'http://test', 5, {
+			question: 'Why us?',
+			answer: 'Because.',
+			save_for_later: true,
+			profile_id: 2
+		});
+		expect(result).toMatchObject({ ok: true, saved: { answer: 'Because.' } });
+	});
+
+	it('starts a draft, one line for a text box', async () => {
+		api.startAnswer.mockResolvedValue({ task_id: 't1' });
+		const result = await post('draftAnswer', [
+			['job_id', '5'],
+			['question', 'Years of React?'],
+			['multiline', 'false']
+		]);
+		expect(api.startAnswer).toHaveBeenCalledWith(expect.anything(), 'http://test', 5, {
+			question: 'Years of React?',
+			multiline: false,
+			profile_id: null
+		});
+		expect(result).toEqual({ ok: true, task_id: 't1', kind: 'answer' });
+	});
+
+	it('refuses a blank question without calling the API', async () => {
+		const result = (await post('draftAnswer', [
+			['job_id', '5'],
+			['question', '   ']
+		])) as Fail;
+		expect(result.status).toBe(400);
+		expect(api.startAnswer).not.toHaveBeenCalled();
+	});
+
+	it("passes the API's refusal through", async () => {
+		api.saveAnswer.mockRejectedValue(new ApiError('x', 422, 'Answers over 2000 characters can\'t be saved for later forms.'));
+		const result = (await post('saveAnswer', [
+			['job_id', '5'],
+			['question', 'Why us?'],
+			['answer', 'x']
+		])) as Fail;
+		expect(result.status).toBe(422);
+		expect(result.data.error).toMatch(/2000 characters/);
 	});
 });
 
