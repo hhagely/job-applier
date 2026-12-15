@@ -21,7 +21,7 @@ const { app, ipcMain, powerMonitor } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const { stopBackend } = require('./backend');
 const { isDev } = require('./paths');
-const { backgroundCheckDue, normalizeNotes, sendsUpdaterEvent } = require('./util');
+const { backgroundCheckDue, normalizeNotes, sendsUpdaterEvent } = require('./update-policy');
 
 // Last auto-update event pushed to the renderer, cached so a window that loads
 // (or reloads) after an event still gets the current state via `updater:state`.
@@ -41,6 +41,18 @@ let lastCheckAt = 0;
 // failed check mustn't replace a cached 'available' and hide the pill. A check the
 // user asks for clears it, so their check always reports.
 let quietCheck = false;
+// Checks and downloads the user started that haven't settled. A background check
+// waits for them, so it can't share (and silence) their electron-updater promise.
+let userOpsInFlight = 0;
+
+async function asUserOp(fn) {
+	userOpsInFlight += 1;
+	try {
+		return await fn();
+	} finally {
+		userOpsInFlight -= 1;
+	}
+}
 
 const send = (type, payload = {}) => {
 	lastUpdaterEvent = { type, ...payload };
@@ -103,9 +115,15 @@ function initAutoUpdater() {
 	powerMonitor.on('resume', () => backgroundCheck(CHECK_INTERVAL_MS));
 }
 
-// `minGapMs`: see backgroundCheckDue in util.js.
+// `minGapMs`: see backgroundCheckDue in update-policy.js.
 async function backgroundCheck(minGapMs = 0) {
-	if (!backgroundCheckDue(lastUpdaterEvent.type, Date.now() - lastCheckAt, minGapMs)) return;
+	const due = backgroundCheckDue({
+		lastEventType: lastUpdaterEvent.type,
+		msSinceLastCheck: Date.now() - lastCheckAt,
+		minGapMs,
+		busy: userOpsInFlight > 0
+	});
+	if (!due) return;
 	lastCheckAt = Date.now();
 	quietCheck = true;
 	try {
@@ -136,12 +154,12 @@ function registerUpdaterIpc(mainWindowGetter) {
 		}
 		quietCheck = false;
 		lastCheckAt = Date.now();
-		await autoUpdater.checkForUpdates();
+		await asUserOp(() => autoUpdater.checkForUpdates());
 		return lastUpdaterEvent;
 	});
 	ipcMain.handle('updater:download', async () => {
 		if (isDev) throw new Error('Updates are only available in the packaged app.');
-		await autoUpdater.downloadUpdate();
+		await asUserOp(() => autoUpdater.downloadUpdate());
 	});
 	ipcMain.on('updater:install', async () => {
 		if (isDev) return;

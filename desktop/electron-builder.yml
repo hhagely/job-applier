@@ -48,6 +48,7 @@ files:
   - paths.js
   - pdf.js
   - updater.js
+  - update-policy.js
   - util.js
   - web-server.js
   - preload.js
