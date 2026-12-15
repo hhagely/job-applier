@@ -165,7 +165,24 @@ function normalizeNotes(rn) {
 		.filter(Boolean);
 }
 
+// Whether a background update check should run now. Not once an update is
+// downloading or downloaded (the next step is install, and a newer release is
+// offered after that restart), and not until `minGapMs` has passed since the last
+// check: the hourly timer passes 0, wake-from-sleep passes the interval.
+function backgroundCheckDue(lastEventType, msSinceLastCheck, minGapMs = 0) {
+	if (lastEventType === 'progress' || lastEventType === 'downloaded') return false;
+	return msSinceLastCheck >= minGapMs;
+}
+
+// Whether an updater event reaches the renderer. A background check keeps its
+// 'checking' and 'error' to itself: being offline mustn't toast every hour, and a
+// failed check mustn't replace a cached 'available' and hide the pill.
+function sendsUpdaterEvent(type, quiet) {
+	return !(quiet && (type === 'checking' || type === 'error'));
+}
+
 module.exports = {
+	backgroundCheckDue,
 	freePort,
 	isPrintableUrl,
 	isPrintRequest,
@@ -176,5 +193,6 @@ module.exports = {
 	PREFERRED_WEB_PORT,
 	pickWebPort,
 	resolveShellPath,
+	sendsUpdaterEvent,
 	waitForHealth
 };

@@ -1,6 +1,7 @@
 // Auto-update (electron-updater) and the renderer's updater IPC.
 //
-// Two-phase, user-driven update (matches the design): check on launch, show the
+// Two-phase, user-driven update (matches the design): check at launch, hourly while
+// the app is open, and on wake from sleep (backgroundCheck), show the
 // titlebar pill when a release exists, and let the user tap Download → Restart.
 // electron-updater reads app-update.yml (generated from the electron-builder
 // `publish` block) to find the feed and verifies the installer's sha512 against
@@ -8,7 +9,8 @@
 // the README documents. Both Linux targets self-update: AppImage swaps the file,
 // and the .deb installs via dpkg behind a polkit prompt (electron-builder marks
 // deb as auto-updatable and writes its entry into latest-linux.yml). A machine with
-// neither dpkg nor apt is the case that errors, and it surfaces as a toast.
+// neither dpkg nor apt is the case that errors: a check the user starts surfaces it
+// as a toast, while a background check only logs it.
 //
 // The main process owns electron-updater and streams typed events to the renderer
 // (updater:event), also caching the latest in lastUpdaterEvent so a window that
@@ -19,7 +21,7 @@ const { app, ipcMain, powerMonitor } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const { stopBackend } = require('./backend');
 const { isDev } = require('./paths');
-const { normalizeNotes } = require('./util');
+const { backgroundCheckDue, normalizeNotes, sendsUpdaterEvent } = require('./util');
 
 // Last auto-update event pushed to the renderer, cached so a window that loads
 // (or reloads) after an event still gets the current state via `updater:state`.
@@ -81,7 +83,7 @@ function initAutoUpdater() {
 	autoUpdater.autoInstallOnAppQuit = true;
 
 	autoUpdater.on('checking-for-update', () => {
-		if (!quietCheck) send('checking');
+		if (sendsUpdaterEvent('checking', quietCheck)) send('checking');
 	});
 	autoUpdater.on('update-available', (info) => send('available', { info: pickInfo(info) }));
 	autoUpdater.on('update-not-available', (info) => send('not-available', { info: pickInfo(info) }));
@@ -90,23 +92,20 @@ function initAutoUpdater() {
 	// Fail soft: a feed error / rate-limit / non-updatable package (.deb) must never
 	// crash the app — it surfaces as an error toast and the UI recovers.
 	autoUpdater.on('error', (err) => {
-		if (quietCheck) console.warn('[updater] background check failed:', errText(err));
-		else send('error', { message: errText(err) });
+		if (sendsUpdaterEvent('error', quietCheck)) send('error', { message: errText(err) });
+		else console.warn('[updater] background check failed:', errText(err));
 	});
 
 	// The pill only appears on 'available', and the renderer only toasts "you're on
 	// the latest version" for a check the user asked for, so these never nag.
 	backgroundCheck();
-	setInterval(backgroundCheck, CHECK_INTERVAL_MS);
-	powerMonitor.on('resume', () => {
-		if (Date.now() - lastCheckAt >= CHECK_INTERVAL_MS) backgroundCheck();
-	});
+	setInterval(() => backgroundCheck(), CHECK_INTERVAL_MS);
+	powerMonitor.on('resume', () => backgroundCheck(CHECK_INTERVAL_MS));
 }
 
-// Nothing to learn once an update is downloading or downloaded: the user's next
-// step is install, and a newer release is offered after that restart.
-async function backgroundCheck() {
-	if (['progress', 'downloaded'].includes(lastUpdaterEvent.type)) return;
+// `minGapMs`: see backgroundCheckDue in util.js.
+async function backgroundCheck(minGapMs = 0) {
+	if (!backgroundCheckDue(lastUpdaterEvent.type, Date.now() - lastCheckAt, minGapMs)) return;
 	lastCheckAt = Date.now();
 	quietCheck = true;
 	try {

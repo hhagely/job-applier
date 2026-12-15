@@ -5,13 +5,15 @@ const assert = require('node:assert/strict');
 const net = require('node:net');
 const { test } = require('node:test');
 const {
+	backgroundCheckDue,
 	freePort,
 	isPrintableUrl,
 	isPrintRequest,
 	listenLoopback,
 	LOOPBACK_HOST,
 	loopbackUrl,
-	normalizeNotes
+	normalizeNotes,
+	sendsUpdaterEvent
 } = require('./util');
 
 function close(server) {
@@ -102,4 +104,27 @@ test('normalizeNotes falls back to non-heading lines when there is no list', () 
 test('normalizeNotes flattens the fullChangelog array form and tolerates empties', () => {
 	assert.deepEqual(normalizeNotes([{ version: '1', note: '<ul><li>A</li></ul>' }, null, { note: '' }]), ['A']);
 	assert.deepEqual(normalizeNotes(null), []);
+});
+
+test('backgroundCheckDue skips once an update is downloading or downloaded', () => {
+	for (const type of ['progress', 'downloaded']) assert.equal(backgroundCheckDue(type, 1e12), false);
+	for (const type of ['idle', 'available', 'not-available', 'error', 'checking']) {
+		assert.equal(backgroundCheckDue(type, 0), true);
+	}
+});
+
+test('backgroundCheckDue waits out the minimum gap (the wake-from-sleep case)', () => {
+	const hour = 60 * 60 * 1000;
+	assert.equal(backgroundCheckDue('available', hour - 1, hour), false);
+	assert.equal(backgroundCheckDue('available', hour, hour), true);
+});
+
+test('sendsUpdaterEvent hides only a quiet check\'s checking and error events', () => {
+	assert.equal(sendsUpdaterEvent('checking', true), false);
+	assert.equal(sendsUpdaterEvent('error', true), false);
+	for (const type of ['available', 'not-available', 'progress', 'downloaded']) {
+		assert.equal(sendsUpdaterEvent(type, true), true);
+	}
+	assert.equal(sendsUpdaterEvent('checking', false), true);
+	assert.equal(sendsUpdaterEvent('error', false), true);
 });
