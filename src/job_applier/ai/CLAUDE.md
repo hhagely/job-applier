@@ -7,13 +7,13 @@ This package is the **canonical** home for everything the LLM does.
 ## Layout
 
 - [providers.py](providers.py) — the CLI registry + sandboxed runner (the single point of per-provider flag drift).
-- [scoring.py](scoring.py), [drafting.py](drafting.py), [suggest.py](suggest.py) — the three flows.
-- [model_choice.py](model_choice.py) — which model each flow runs on (`generation_model`, `resolve_scoring_model`); [runs.py](runs.py) — the worker bodies the score-pending / draft / draft-batch / suggest-roles tasks run.
+- [scoring.py](scoring.py), [drafting.py](drafting.py), [suggest.py](suggest.py), [answering.py](answering.py) — the four flows (answering drafts one application question's answer; the question is untrusted employer text, fenced like the JD).
+- [model_choice.py](model_choice.py) — which model each flow runs on (`generation_model`, `resolve_scoring_model`); [runs.py](runs.py) — the worker bodies the score-pending / draft / draft-batch / suggest-roles / answer tasks run.
 - [tasks.py](tasks.py) — the in-process background-task runner the API polls for progress. Two **lanes**, each a single worker: the `ai` lane (scoring, drafting, suggest-roles) serializes on purpose, since concurrent CLI spawns race one provider login and subscription window; the `net` lane (`ingest`, `refresh_companies`, `match`) exists so a multi-minute scrape doesn't queue the user's scoring/drafting behind it. `NET_KINDS` / `lane_for()` decide which is which — a new task kind defaults to the `ai` lane, so add it to `NET_KINDS` if it never shells out to a provider.
 - [bans.py](bans.py) — enforces the ATS character bans **and** strips draft exfil vectors (images/links/URLs) server-side.
 - [prompt_safety.py](prompt_safety.py) — fences untrusted scraped text (job descriptions, profile blobs) in per-call nonce-marked delimiters so a prompt-injected posting can't escape its block.
 
-The prompt templates in [prompts/](prompts/) are the **source of truth** for the rubric + ATS-format rules: `score.md` (single-job scoring — baseline and tailored re-scoring share its one rubric), `score_batch.md` (the batch variant — **keep its rubric + hard rules in sync with `score.md`**; there's a SYNC comment in both), `draft.md`, `suggest.md`.
+The prompt templates in [prompts/](prompts/) are the **source of truth** for the rubric + ATS-format rules: `score.md` (single-job scoring — baseline and tailored re-scoring share its one rubric), `score_batch.md` (the batch variant — **keep its rubric + hard rules in sync with `score.md`**; there's a SYNC comment in both), `draft.md`, `suggest.md`, `answer.md`.
 
 The FastAPI router is [../api/ai.py](../api/ai.py) (request validation + task start only); the UI triggers are **Score pending** on `/dashboard`, **Suggest roles from resume** on `/search`, and drafting from the queue's draft cart or `/jobs/[id]`.
 

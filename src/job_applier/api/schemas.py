@@ -404,6 +404,48 @@ class StartTaskOut(BaseModel):
     task_id: str
 
 
+class JobQuestionOut(BaseModel):
+    """One written question on a job's application, with its answer."""
+
+    question: str
+    required: bool = False
+    # On the job's form (read from the ATS), not only asked about by hand.
+    on_form: bool = False
+    # A text area rather than a one-line box.
+    multiline: bool = True
+    # The answer saved for the job; else the saved question-and-answer list's
+    # answer to the same question (``from_saved``); else None.
+    answer: Optional[str] = None
+    # What the AI said the person should add or check.
+    note: Optional[str] = None
+    from_saved: bool = False
+    # The question is in the saved question-and-answer list.
+    saved_for_later: bool = False
+    updated_at: Optional[datetime] = None
+
+
+class JobQuestionsOut(BaseModel):
+    # Whether the job's form was read; when not, ``reason`` says why and only
+    # hand-asked questions are listed.
+    form_read: bool
+    reason: Optional[str] = None
+    questions: list[JobQuestionOut] = Field(default_factory=list)
+
+
+class AnswerDraftIn(BaseModel):
+    question: str = Field(min_length=1, max_length=1000)
+    multiline: bool = True
+    # The Applications window's batch profile; else the active profile.
+    profile_id: Optional[int] = Field(default=None, gt=0)
+
+
+class AnswerIn(BaseModel):
+    question: str = Field(min_length=1, max_length=1000)
+    answer: str = Field(default="", max_length=5000)
+    save_for_later: bool = False
+    profile_id: Optional[int] = Field(default=None, gt=0)
+
+
 class CompanyCoverageOut(BaseModel):
     """How many company job boards ingest currently watches, and when that list
     was last checked for new ones. Drives the "Companies searched" card on

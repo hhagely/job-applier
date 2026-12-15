@@ -16,7 +16,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlmodel import Session
 
-from job_applier import autofill, profiles
+from job_applier import autofill, job_answers, profiles
 from job_applier.api.application_info import active_application_info
 from job_applier.api.deps import require_job
 from job_applier.models.db import JobPosting, SearchProfile, get_session
@@ -44,10 +44,13 @@ def get_fill_plan(
     else:
         profile_id = profiles.ensure_profile_id(session)
     info = active_application_info(session)
+    saved_answers = job_answers.by_key(session, job.id)
     # Reads only from here on; the network call holds no write lock.
     session.close()
     try:
-        return autofill.build_fill_plan(job, info, profile_id=profile_id)
+        return autofill.build_fill_plan(
+            job, info, profile_id=profile_id, job_answers=saved_answers
+        )
     except httpx.HTTPError as e:
         log.warning("fill plan for job %s: ATS unreachable: %s", job.id, e)
         raise HTTPException(502, "Couldn't reach the job site to read its form. Try again.") from e

@@ -85,24 +85,39 @@ def fetch_questions(source_id: str, *, client: Optional[httpx.Client] = None) ->
 
 
 def build_steps(
-    payload: dict, info: ApplicationInfo, pdfs: dict[str, str]
+    payload: dict,
+    info: ApplicationInfo,
+    pdfs: dict[str, str],
+    job_answers: Optional[dict[str, str]] = None,
 ) -> tuple[list[FillStep], list[NeedsYou]]:
     """The steps for one posting's questions, and the questions left for the
     person. ``pdfs`` maps a draft kind ("resume", "cover_letter") to the absolute
-    path of its PDF, for the ones that exist."""
+    path of its PDF, for the ones that exist. ``job_answers`` maps a normalized
+    question (``answers.normalize``) to the answer saved for this job, which
+    fills that question's text field ahead of the person's general saved
+    answers."""
     steps: list[FillStep] = []
     needs_you: list[NeedsYou] = []
 
     for q in payload.get("questions") or []:
         label = str(q.get("label") or "").strip()
+        fields = q.get("fields") or []
         handled = False
-        for field in q.get("fields") or []:
-            step = _step_for(field, label, info, pdfs)
+        for field in fields:
+            step = _step_for(field, label, info, pdfs, job_answers or {})
             if step is not None:
                 steps.append(step)
                 handled = True
         if not handled and label:
-            needs_you.append(NeedsYou(label=label, required=bool(q.get("required"))))
+            text_field = None if answers.is_link_question(label) else _written_field(fields)
+            needs_you.append(
+                NeedsYou(
+                    label=label,
+                    required=bool(q.get("required")),
+                    field_id=str(text_field["name"]) if text_field else None,
+                    multiline=bool(text_field and text_field.get("type") == "textarea"),
+                )
+            )
 
     location = _location_step(payload, info)
     if location is not None:
@@ -127,8 +142,23 @@ def build_steps(
     return steps, needs_you
 
 
+def _written_field(fields: list[dict]) -> Optional[dict]:
+    """The field a question is answered in by writing, if any: a text box or
+    text area that isn't a standard detail (an empty "Preferred name") or the
+    paste-your-resume box (that question wants the file)."""
+    for f in fields:
+        name = f.get("name")
+        if f.get("type") in _TEXT_TYPES and name and name not in _SKIP and name not in _STANDARD:
+            return f
+    return None
+
+
 def _step_for(
-    field: dict, label: str, info: ApplicationInfo, pdfs: dict[str, str]
+    field: dict,
+    label: str,
+    info: ApplicationInfo,
+    pdfs: dict[str, str],
+    job_answers: dict[str, str],
 ) -> Optional[FillStep]:
     name = str(field.get("name") or "")
     kind = field.get("type")
@@ -151,7 +181,11 @@ def _step_for(
             else None
         )
     if kind in _TEXT_TYPES:
-        value = answers.url_for(label, info) or answers.custom_answer_for(label, info)
+        value = (
+            answers.url_for(label, info)
+            or job_answers.get(answers.normalize(label))
+            or answers.custom_answer_for(label, info)
+        )
         if value is None and kind == "input_text":
             # A yes/no question asked as a one-line text box ("Do you have
             # permanent work authorization...?"). A textarea wants more than a word.

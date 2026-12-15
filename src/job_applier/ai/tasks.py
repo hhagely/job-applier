@@ -55,8 +55,9 @@ SCORE_PENDING = "score_pending"
 DRAFT = "draft"
 DRAFT_BATCH = "draft_batch"
 SUGGEST_ROLES = "suggest_roles"
+ANSWER = "answer"
 TASK_KINDS = frozenset(
-    {INGEST, REFRESH_COMPANIES, MATCH, SCORE_PENDING, DRAFT, DRAFT_BATCH, SUGGEST_ROLES}
+    {INGEST, REFRESH_COMPANIES, MATCH, SCORE_PENDING, DRAFT, DRAFT_BATCH, SUGGEST_ROLES, ANSWER}
 )
 
 # Task kinds that only touch the network + DB, never an AI CLI. These get their

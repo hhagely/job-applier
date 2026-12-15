@@ -50,6 +50,15 @@ def url_for(label: str, info: ApplicationInfo) -> Optional[str]:
     return None
 
 
+def is_link_question(label: str) -> bool:
+    """Whether the question asks for a profile link (LinkedIn, GitHub, a site),
+    which is a saved detail, not something to write an answer to."""
+    norm = normalize(label)
+    return any(w in norm for w in ("linkedin", "github", "twitter")) or any(
+        w in norm for w in _WEBSITE_WORDS
+    )
+
+
 def yes_no_for(label: str, info: ApplicationInfo) -> Optional[bool]:
     """The saved yes/no answer to a sponsorship or US work-authorization question,
     or None when the question is neither, names another country, or the person

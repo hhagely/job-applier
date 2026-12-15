@@ -1,7 +1,7 @@
 """Shared prompt-template loading + single-job prompt rendering.
 
 One module-level cache backs every prompt file (``score.md``, ``score_batch.md``,
-``draft.md``, ``suggest.md``); ``render_job_prompt`` is the shared render for the
+``draft.md``, ``suggest.md``, ``answer.md``); ``render_job_prompt`` is the shared render for the
 single-job score and draft prompts, which differ only in the template file. The
 scoring, drafting, and suggest flows previously each carried their own template
 loader (in two cache flavors) and near-identical placeholder substitution.
@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 from importlib import resources
+from typing import Optional
 
 from job_applier.ai import prompt_safety
 from job_applier.contracts import html_to_text
@@ -52,6 +53,8 @@ def render_job_prompt(
     *,
     state_rule: str = "",
     where_rule: str = "",
+    untrusted: Optional[dict[str, str]] = None,
+    extra: Optional[dict[str, str]] = None,
 ) -> str:
     """Render a single-job prompt (score or draft) from ``template_name``.
 
@@ -63,6 +66,9 @@ def render_job_prompt(
     the score templates (the home-state allow-list hard rule) and is empty for
     templates that don't carry the placeholder (e.g. ``draft.md``); ``where_rule``
     likewise fills ``{{WHERE_RULE}}`` (the remote and country hard rules).
+    ``untrusted`` fills more placeholders with untrusted text (an application
+    question), cleaned against this prompt's nonce like the description, for the
+    template to fence; ``extra`` fills placeholders with trusted text as given.
     """
     nonce = prompt_safety.new_nonce()
     description = prompt_safety.clean_untrusted(html_to_text(job.description or ""), nonce)
@@ -78,5 +84,7 @@ def render_job_prompt(
             "STATE_RULE": state_rule,
             "WHERE_RULE": where_rule,
             "DESCRIPTION": description,
+            **(extra or {}),
+            **{k: prompt_safety.clean_untrusted(v, nonce) for k, v in (untrusted or {}).items()},
         },
     )

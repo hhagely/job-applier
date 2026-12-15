@@ -18,6 +18,7 @@ from sqlmodel import Session
 from job_applier.models.db import (
     Application,
     BlacklistedCompany,
+    JobAnswer,
     JobProfileLink,
     MatchScore,
     MatchScoreHistory,
@@ -46,6 +47,7 @@ PROFILE_SCOPED = (
     BlacklistedCompany,
     JobProfileLink,
     Resume,
+    JobAnswer,
 )
 
 current_profile_id: ContextVar[Optional[int]] = ContextVar(
