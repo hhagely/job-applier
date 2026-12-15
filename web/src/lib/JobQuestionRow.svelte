@@ -89,7 +89,12 @@
 				result.type === 'success' ? ((result.data?.saved as JobQuestion | undefined) ?? null) : null;
 			onSaved(saved);
 			if (inserting && onInsert) {
-				const problem = await onInsert(q.question, text);
+				let problem: string | null;
+				try {
+					problem = await onInsert(q.question, text);
+				} catch {
+					problem = "Saved, but the form didn't take the answer. Paste it in yourself.";
+				}
 				if (problem) error = problem;
 				else message = 'Saved and put in the form.';
 			} else {
@@ -127,6 +132,8 @@
 		{#if q.note}<p class="note"><b>Check:</b> {q.note}</p>{/if}
 		{#if q.from_saved && !dirty}<p class="muted small">From your saved answers.</p>{/if}
 
+		<!-- Unticked sends only this: take it out of the saved list. -->
+		<input type="hidden" name="save_for_later" value="false" />
 		<label class="later">
 			<input
 				type="checkbox"

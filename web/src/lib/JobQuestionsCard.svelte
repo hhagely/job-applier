@@ -14,6 +14,7 @@
 	import { actionErrorMessage } from '$lib/actionResult';
 	import { createTaskRunner } from '$lib/taskRunner.svelte';
 	import JobQuestionRow from '$lib/JobQuestionRow.svelte';
+	import { withAsked, withSaved } from '$lib/jobQuestions';
 
 	let {
 		jobId,
@@ -77,18 +78,7 @@
 
 	// Replace one question in the list after a save, without waiting for a reload.
 	function replaceQuestion(question: string, saved: JobQuestion | null) {
-		if (!current) return;
-		const rows = current.questions;
-		const i = rows.findIndex((r) => r.question === question);
-		if (i < 0) return;
-		const next = [...rows];
-		if (saved === null) {
-			if (rows[i].on_form) next[i] = { ...rows[i], answer: null, note: null, updated_at: null };
-			else next.splice(i, 1);
-		} else {
-			next[i] = { ...rows[i], ...saved, on_form: rows[i].on_form, multiline: rows[i].multiline, required: rows[i].required };
-		}
-		current = { ...current, questions: next };
+		if (current) current = withSaved(current, question, saved);
 	}
 
 	// Ask about a question that isn't on the form (or on a site the app can't read).
@@ -121,20 +111,7 @@
 	};
 
 	function addQuestion(question: string, saved?: JobQuestion) {
-		const base = current ?? { form_read: false, reason: null, questions: [] };
-		if (base.questions.some((r) => r.question.toLowerCase() === question.toLowerCase())) return;
-		const row: JobQuestion = saved ?? {
-			question,
-			required: false,
-			on_form: false,
-			multiline: true,
-			answer: null,
-			note: null,
-			from_saved: false,
-			saved_for_later: false,
-			updated_at: null
-		};
-		current = { ...base, questions: [...base.questions, { ...row, on_form: false }] };
+		current = withAsked(current, question, saved);
 	}
 </script>
 

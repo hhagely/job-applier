@@ -10,7 +10,8 @@ const { api } = vi.hoisted(() => ({
 		listSearchProfiles: vi.fn(),
 		getJobQuestions: vi.fn(),
 		saveAnswer: vi.fn(),
-		startAnswer: vi.fn()
+		startAnswer: vi.fn(),
+		deleteAnswer: vi.fn()
 	}
 }));
 vi.mock('$lib/api', async (importOriginal) => ({
@@ -125,6 +126,55 @@ describe('answer actions', () => {
 			profile_id: 2
 		});
 		expect(result).toMatchObject({ ok: true, saved: { answer: 'Because.' } });
+	});
+
+	it('takes a question out of the saved list when the box is unticked', async () => {
+		api.saveAnswer.mockResolvedValue({ question: 'Why us?' });
+		await post('saveAnswer', [
+			['job_id', '5'],
+			['question', 'Why us?'],
+			['answer', 'Because.'],
+			['save_for_later', 'false']
+		]);
+		expect(api.saveAnswer.mock.calls[0][3].save_for_later).toBe(false);
+	});
+
+	it('leaves the saved list alone when the form says nothing (adding a question)', async () => {
+		api.saveAnswer.mockResolvedValue({ question: 'Why us?' });
+		await post('saveAnswer', [
+			['job_id', '5'],
+			['question', 'Why us?']
+		]);
+		expect(api.saveAnswer.mock.calls[0][3].save_for_later).toBeUndefined();
+	});
+
+	it('deletes an answer for the batch profile', async () => {
+		api.deleteAnswer.mockResolvedValue(undefined);
+		const result = await post('deleteAnswer', [
+			['job_id', '5'],
+			['question', ' Why us? '],
+			['profile_id', '2']
+		]);
+		expect(api.deleteAnswer).toHaveBeenCalledWith(expect.anything(), 'http://test', 5, 'Why us?', 2);
+		expect(result).toEqual({ ok: true });
+	});
+
+	it('refuses to delete without a question', async () => {
+		const result = (await post('deleteAnswer', [
+			['job_id', '5'],
+			['question', ' ']
+		])) as Fail;
+		expect(result.status).toBe(400);
+		expect(api.deleteAnswer).not.toHaveBeenCalled();
+	});
+
+	it("passes a failed delete's status through", async () => {
+		api.deleteAnswer.mockRejectedValue(new ApiError('x', 404, 'No answer saved for that question.'));
+		const result = (await post('deleteAnswer', [
+			['job_id', '5'],
+			['question', 'Why us?']
+		])) as Fail;
+		expect(result.status).toBe(404);
 	});
 
 	it('starts a draft, one line for a text box', async () => {

@@ -46,7 +46,8 @@ function withJob<T>(
 	};
 }
 
-/** The five shared job actions, wired to read the id from `source`. Spread the
+/** The shared job actions (status, notes, unemployment, drafts, and the
+ *  answer actions), wired to read the id from `source`. Spread the
  *  result into a route's `actions` (alongside any route-only actions). */
 export function jobActions(source: JobIdSource) {
 	return {
@@ -93,6 +94,15 @@ function formQuestion(form: FormData): string | null {
 	return q || null;
 }
 
+/** "Save for later forms" as the form sent it: the ticked box ("on") is true;
+ *  the row's hidden "false" alone is false; nothing (the add-a-question form)
+ *  is undefined, which leaves the saved list alone. */
+function saveForLater(form: FormData): boolean | undefined {
+	const sent = form.getAll('save_for_later');
+	if (sent.includes('on')) return true;
+	return sent.includes('false') ? false : undefined;
+}
+
 /** The answer actions (JobQuestionsCard): draft one with the AI, save the
  *  person's text, or drop it. An optional `profile_id` field names the profile
  *  whose answers these are (the Applications window's batch profile). */
@@ -115,7 +125,7 @@ export function answerActions(source: JobIdSource) {
 			const saved = await api.saveAnswer(event.fetch, serverApiBase(), id, {
 				question,
 				answer: String(form.get('answer') ?? ''),
-				save_for_later: form.get('save_for_later') === 'on',
+				save_for_later: saveForLater(form),
 				profile_id: formId(form, 'profile_id')
 			});
 			return { ok: true, saved };

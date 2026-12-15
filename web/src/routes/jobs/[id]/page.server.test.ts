@@ -12,7 +12,7 @@ vi.mock('$lib/api', async (importOriginal) => ({
 }));
 
 import { ApiError } from '$lib/api';
-import { load } from './+page.server';
+import { actions, load } from './+page.server';
 
 const runLoad = (id: string) =>
 	(load as (e: unknown) => Promise<Record<string, unknown>>)({ params: { id }, fetch: vi.fn() });
@@ -74,5 +74,13 @@ describe('/jobs/[id] load', () => {
 		api.getJobQuestions.mockRejectedValue(new ApiError('x', 502, 'unreachable'));
 		const data = await runLoad('7');
 		expect(await data.questions).toBeNull();
+	});
+});
+
+describe('/jobs/[id] actions', () => {
+	it('carries the answer actions', () => {
+		expect(Object.keys(actions)).toEqual(
+			expect.arrayContaining(['draftAnswer', 'saveAnswer', 'deleteAnswer'])
+		);
 	});
 });

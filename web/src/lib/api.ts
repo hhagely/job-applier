@@ -952,13 +952,20 @@ export const api = {
 		fetchFn: FetchFn,
 		base: string,
 		jobId: number,
-		body: { question: string; answer: string; save_for_later: boolean; profile_id?: number | null }
+		body: {
+			question: string;
+			answer: string;
+			/** Undefined leaves the saved Q&A list alone. */
+			save_for_later?: boolean;
+			profile_id?: number | null;
+		}
 	) =>
 		call<JobQuestion>(fetchFn, base, `/api/jobs/${jobId}/answers`, {
 			method: 'PUT',
 			body: JSON.stringify(body)
 		}),
 
+	/** Drop the job's saved answer to one question (the saved Q&A list is left alone). */
 	deleteAnswer: (
 		fetchFn: FetchFn,
 		base: string,

@@ -12,6 +12,7 @@
 	import { desktop, type ApplyJob, type ApplySnapshot, type DesktopApply } from '$lib/desktop';
 	import type { JobQuestions } from '$lib/api';
 	import JobQuestionsCard from '$lib/JobQuestionsCard.svelte';
+	import { questionKey } from '$lib/jobQuestions';
 	import { toast } from '$lib/toast.svelte';
 	import type { PageData } from './$types';
 
@@ -59,9 +60,9 @@
 	/** "Left for you", minus the written questions the answers card lists. */
 	function leftForYou(job: ApplyJob, questions: JobQuestions | null | undefined) {
 		const onCard = new Set(
-			(questions?.questions ?? []).filter((q) => q.on_form).map((q) => q.question)
+			(questions?.questions ?? []).filter((q) => q.on_form).map((q) => questionKey(q.question))
 		);
-		return job.needsYou.filter((q) => !onCard.has(q.label));
+		return job.needsYou.filter((q) => !onCard.has(questionKey(q.label)));
 	}
 
 	async function insert(jobId: number, question: string, text: string): Promise<string | null> {
