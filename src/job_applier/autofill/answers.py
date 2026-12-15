@@ -18,7 +18,15 @@ if TYPE_CHECKING:
 
 _NON_WORD_RE = re.compile(r"[^a-z0-9]+")
 _WEBSITE_WORDS = ("website", "portfolio", "personal site", "personal url", "blog")
-_AUTHORIZED_WORDS = ("authorized", "authorised", "eligible", "legally able", "right to work")
+_AUTHORIZED_WORDS = (
+    "authorized",
+    "authorised",
+    "authorization",
+    "authorisation",
+    "eligible",
+    "legally able",
+    "right to work",
+)
 
 
 def normalize(text: str) -> str:
@@ -46,7 +54,9 @@ def yes_no_for(label: str, info: ApplicationInfo) -> Optional[bool]:
     "Do you require sponsorship?" is ``needs_sponsorship``; "Can you work
     *without* sponsorship?" is its opposite. A question naming a country other
     than the US ("authorized to work in the UK?") is never answered from the US
-    answer.
+    answer. "*Permanent* work authorization" takes both answers: yes only when
+    authorized with no sponsorship needed now or later, no when not authorized
+    or sponsorship will be needed.
     """
     norm = normalize(label)
     if text_countries(label):
@@ -54,8 +64,18 @@ def yes_no_for(label: str, info: ApplicationInfo) -> Optional[bool]:
     if "sponsor" in norm:
         if info.needs_sponsorship is None:
             return None
-        return (not info.needs_sponsorship) if "without" in norm else info.needs_sponsorship
+        return (
+            (not info.needs_sponsorship)
+            if "without" in norm
+            else info.needs_sponsorship
+        )
     if "work" in norm and any(w in norm for w in _AUTHORIZED_WORDS):
+        if "permanent" in norm:
+            if info.us_work_authorized is False or info.needs_sponsorship is True:
+                return False
+            if info.us_work_authorized and info.needs_sponsorship is False:
+                return True
+            return None
         return info.us_work_authorized
     return None
 

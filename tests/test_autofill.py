@@ -73,10 +73,32 @@ def test_url_for(label, expected):
         ),  # another country: left for you
         ("Are you eligible to work in Canada without sponsorship?", None),
         ("Do you have a driver's license?", None),
+        ("Do you have permanent work authorization to work in the U.S?", True),
+        ("Do you have work authorization in the United States?", True),
     ],
 )
 def test_yes_no_for(label, expected):
     assert answers.yes_no_for(label, INFO) == expected
+
+
+@pytest.mark.parametrize(
+    "authorized,sponsorship,expected",
+    [
+        (True, False, True),
+        (True, True, False),  # needs sponsorship later: not permanent
+        (False, None, False),
+        (True, None, None),  # can't tell: left for you
+        (None, False, None),
+    ],
+)
+def test_permanent_work_authorization_needs_both_answers(
+    authorized, sponsorship, expected
+):
+    info = INFO.model_copy(
+        update={"us_work_authorized": authorized, "needs_sponsorship": sponsorship}
+    )
+    label = "Do you have permanent work authorization to work in the U.S?"
+    assert answers.yes_no_for(label, info) is expected
 
 
 def test_yes_no_is_left_alone_when_unset():
@@ -188,6 +210,20 @@ def test_greenhouse_plan_leaves_a_required_cover_letter_to_you_without_one():
 )
 def test_upload_filename(kind, first, last, expected):
     assert drafts.upload_filename(kind, first, last) == expected
+
+
+def test_greenhouse_plan_types_yes_or_no_into_a_one_line_yes_no_question():
+    question = {
+        "label": "Do you have permanent work authorization to work in the U.S?",
+        "required": True,
+        "fields": [{"name": "question_1", "type": "input_text"}],
+    }
+    essay = {**question, "fields": [{"name": "question_2", "type": "textarea"}]}
+    payload = {**FIXTURE, "questions": [*FIXTURE["questions"], question, essay]}
+    steps, needs_you = greenhouse.build_steps(payload, INFO, PDFS)
+    by_id = {s.field_id: s for s in steps}
+    assert (by_id["question_1"].kind, by_id["question_1"].value) == ("text", "Yes")
+    assert "question_2" not in by_id
 
 
 def test_greenhouse_plan_leaves_unanswered_questions_to_you():

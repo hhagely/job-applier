@@ -38,7 +38,10 @@ _STANDARD = {
     "phone": "phone",
 }
 # File inputs -> draft kind.
-_FILES: dict[str, drafts.DraftKind] = {"resume": "resume", "cover_letter": "cover_letter"}
+_FILES: dict[str, drafts.DraftKind] = {
+    "resume": "resume",
+    "cover_letter": "cover_letter",
+}
 # Paste-instead-of-upload alternatives to the file inputs: the PDF covers them.
 _SKIP = {"resume_text", "cover_letter_text"}
 _TEXT_TYPES = {"input_text", "textarea"}
@@ -115,7 +118,9 @@ def build_steps(
             )
         )
     if payload.get("compliance") or payload.get("demographic_questions"):
-        needs_you.append(NeedsYou(label="Voluntary self-identification questions", required=False))
+        needs_you.append(
+            NeedsYou(label="Voluntary self-identification questions", required=False)
+        )
     return steps, needs_you
 
 
@@ -132,13 +137,28 @@ def _step_for(
         if not (draft_kind and path):
             return None
         file_name = drafts.upload_filename(draft_kind, info.first_name, info.last_name)
-        return FillStep(field_id=name, label=label, kind="file", value=path, file_name=file_name)
+        return FillStep(
+            field_id=name, label=label, kind="file", value=path, file_name=file_name
+        )
     if name in _STANDARD:
         value = getattr(info, _STANDARD[name])
-        return FillStep(field_id=name, label=label, kind="text", value=value) if value else None
+        return (
+            FillStep(field_id=name, label=label, kind="text", value=value)
+            if value
+            else None
+        )
     if kind in _TEXT_TYPES:
         value = answers.url_for(label, info) or answers.custom_answer_for(label, info)
-        return FillStep(field_id=name, label=label, kind="text", value=value) if value else None
+        if value is None and kind == "input_text":
+            # A yes/no question asked as a one-line text box ("Do you have
+            # permanent work authorization...?"). A textarea wants more than a word.
+            wanted = answers.yes_no_for(label, info)
+            value = None if wanted is None else ("Yes" if wanted else "No")
+        return (
+            FillStep(field_id=name, label=label, kind="text", value=value)
+            if value
+            else None
+        )
     if kind == "multi_value_single_select":
         options = [str(v.get("label") or "") for v in field.get("values") or []]
         wanted = answers.yes_no_for(label, info)
@@ -146,7 +166,13 @@ def _step_for(
             wanted = answers.custom_answer_for(label, info)
         option = answers.pick_option(options, wanted) if wanted is not None else None
         if option:
-            return FillStep(field_id=name, label=label, kind="combobox", value=option, match=[option])
+            return FillStep(
+                field_id=name,
+                label=label,
+                kind="combobox",
+                value=option,
+                match=[option],
+            )
     return None
 
 
