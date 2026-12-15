@@ -13,6 +13,7 @@
 	import WatchedCompaniesCard from '$lib/WatchedCompaniesCard.svelte';
 	import { US_STATES } from '$lib/usStates';
 	import { createTaskRunner } from '$lib/taskRunner.svelte';
+	import type { ApplicationInfo } from '$lib/api';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -33,12 +34,21 @@
 	});
 	let tabSub = $derived(TABS.find((t) => t.id === tab)!.sub);
 
-	// What the details tab shows: a draft the last action handed back (a fill
-	// from the resume, or a save the API refused), else what's stored. The card
-	// seeds its fields once, so a {#key} re-seeds it when this changes.
-	let detailsSource = $derived(
-		(form && 'detailsDraft' in form ? form.detailsDraft : undefined) ?? data.applicationInfo
-	);
+	// What the details tab shows: a draft a details action handed back (a fill
+	// from the resume, or a save the API refused), else what's stored. The draft
+	// is held here rather than read off `form`, because any other action on the
+	// page (a blacklist add, Save criteria) replaces `form` and would drop it; a
+	// successful details save is what retires it.
+	let detailsDraft = $state<ApplicationInfo | null>(null);
+	$effect(() => {
+		if (form && 'detailsDraft' in form && form.detailsDraft) detailsDraft = form.detailsDraft;
+		else if (form && 'detailsSaved' in form) detailsDraft = null;
+	});
+	let detailsSource = $derived(detailsDraft ?? data.applicationInfo);
+	// The card seeds its fields once, so it's re-seeded (re-keyed) only when the
+	// details themselves change. Keying on content, not object identity, keeps
+	// unsaved typing through the reload every other action's success triggers.
+	let detailsKey = $derived(JSON.stringify(detailsSource));
 
 	let profile = $derived(form?.profile ?? data.profile);
 	let saving = $state(false);
@@ -336,7 +346,7 @@
 
 		<div class="stack sp-panel" hidden={tab !== 'details'}>
 			{#if detailsSource}
-				{#key detailsSource}
+				{#key detailsKey}
 					<ApplicationDetailsCard
 						info={detailsSource}
 						hasResume={data.hasResume}

@@ -384,6 +384,37 @@ describe('search page tabs', () => {
 		expect(screen.getByText('phone: not a phone number')).toBeInTheDocument();
 	});
 
+	it("keeps unsaved typing and an unsaved fill through another action's reload", async () => {
+		openTab('details');
+		const stored = { ...emptyApplicationInfo(), email: 'ada@example.com' };
+		const filled = { ...stored, city: 'St Louis' };
+		const { rerender } = render(Page, {
+			props: { data: data({ applicationInfo: stored }), form: { detailsDraft: filled, detailsFilled: 1 } }
+		});
+		const phone = screen.getByRole('textbox', { name: 'Phone' });
+		await fireEvent.input(phone, { target: { value: '314 555 0123' } });
+
+		// A blacklist add elsewhere on the page: new form result, reloaded data
+		// (a fresh object with the same stored content).
+		await rerender({
+			data: data({ applicationInfo: { ...stored } }),
+			form: { blacklistOk: true, blacklistMessage: 'Added.' }
+		});
+		expect(screen.getByRole('textbox', { name: 'Phone' })).toHaveValue('314 555 0123');
+		expect(screen.getByRole('textbox', { name: 'City' })).toHaveValue('St Louis');
+	});
+
+	it('re-seeds from the stored details after a successful save', async () => {
+		openTab('details');
+		const filled = { ...emptyApplicationInfo(), city: 'St Louis' };
+		const { rerender } = render(Page, {
+			props: { data: data(), form: { detailsDraft: filled, detailsFilled: 1 } }
+		});
+		const saved = { ...emptyApplicationInfo(), city: 'Kirkwood' };
+		await rerender({ data: data({ applicationInfo: saved }), form: { detailsSaved: true } });
+		expect(screen.getByRole('textbox', { name: 'City' })).toHaveValue('Kirkwood');
+	});
+
 	it("says so rather than offering an empty form when the details didn't load", () => {
 		openTab('details');
 		render(Page, { props: { data: data({ applicationInfo: null }), form: null } });
