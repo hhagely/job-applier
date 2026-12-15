@@ -45,8 +45,8 @@ you install and log into — install **one** of
 (ingest, filter, browse, track, PDF export) works with no AI CLI installed** —
 the app just hides the scoring/drafting buttons until you add one at `/settings`.
 
-**Updates.** The desktop app checks GitHub Releases on launch and, when a newer
-version is out, shows an **Update** pill in the title bar. Opening it reveals what's
+**Updates.** The desktop app checks GitHub Releases at launch and then hourly while
+it's open, and when a newer version is out it shows an **Update** pill in the title bar. Opening it reveals what's
 new; **Download & install** fetches the new version (with a progress bar), then
 **Restart to install** swaps the app in place, keeping your data (electron-updater).
 You can also check any time from **Settings → About & updates** or the ⌘/Ctrl-K

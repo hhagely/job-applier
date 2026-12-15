@@ -301,10 +301,18 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           tag="${GITHUB_REF_NAME}"
+          # The release text is CHANGELOG.md's section for this version (user-facing
+          # notes only; the update popover lists its bullets), never GitHub's
+          # generated PR list. release-tag already refused a missing or unfinished
+          # section, so a failure here means the tag was pushed some other way.
+          notes="$RUNNER_TEMP/release-notes.md"
+          uv run python desktop/scripts/release.py notes "$tag" > "$notes"
+          printf '\nDownload the installer for your system below. The [README](https://github.com/%s#install-desktop-app) covers first launch.\n' \
+            "$GITHUB_REPOSITORY" >> "$notes"
           # Create the draft release once; the matrix runs one job per OS, so
           # tolerate "already exists" from whichever loses the race.
           gh release view "$tag" >/dev/null 2>&1 || \
-            gh release create "$tag" --draft --generate-notes --title "$tag" || true
+            gh release create "$tag" --draft --notes-file "$notes" --title "$tag" || true
           shopt -s nullglob
           # Guard on the INSTALLERS only. electron-builder writes latest*.yml whenever
           # a publish block exists, so folding it into this array would make the count

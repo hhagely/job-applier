@@ -130,6 +130,41 @@ function isPrintRequest(req, secretPath) {
 	return req.method === 'POST' && req.url === secretPath && type === 'application/json';
 }
 
+const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+
+// Decode the HTML entities GitHub's rendered release text carries ("don&#39;t").
+function decodeEntities(s) {
+	return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e) => {
+		if (e[0] === '#') {
+			const code = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+			return Number.isFinite(code) ? String.fromCodePoint(code) : m;
+		}
+		return ENTITIES[e.toLowerCase()] ?? m;
+	});
+}
+
+const stripTags = (s) => decodeEntities(String(s).replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim();
+
+// electron-updater's releaseNotes, as the plain string[] the update popover's
+// "What's new" list renders. It's the release's rendered HTML (or, with
+// fullChangelog, an array of {version, note}). Only the list items are kept: the
+// release body is CHANGELOG.md's section, whose bullets are the user-facing notes,
+// and its headings ("New", "Fixed") and closing install line aren't changes.
+// A body with no list falls back to its non-heading lines.
+function normalizeNotes(rn) {
+	if (!rn) return [];
+	if (Array.isArray(rn)) return rn.flatMap((r) => normalizeNotes(r && r.note));
+	const html = String(rn);
+	const items = [...html.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi)].map((m) => stripTags(m[1]));
+	if (items.length) return items.filter(Boolean);
+	return html
+		.replace(/<h[1-6]\b[^>]*>[\s\S]*?<\/h[1-6]>/gi, '\n')
+		.replace(/<\/(p|div)>|<br\s*\/?>/gi, '\n')
+		.split('\n')
+		.map(stripTags)
+		.filter(Boolean);
+}
+
 module.exports = {
 	freePort,
 	isPrintableUrl,
@@ -137,6 +172,7 @@ module.exports = {
 	listenLoopback,
 	LOOPBACK_HOST,
 	loopbackUrl,
+	normalizeNotes,
 	PREFERRED_WEB_PORT,
 	pickWebPort,
 	resolveShellPath,

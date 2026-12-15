@@ -10,7 +10,8 @@ const {
 	isPrintRequest,
 	listenLoopback,
 	LOOPBACK_HOST,
-	loopbackUrl
+	loopbackUrl,
+	normalizeNotes
 } = require('./util');
 
 function close(server) {
@@ -79,4 +80,26 @@ test('isPrintRequest needs POST, the secret path, and a JSON body', () => {
 		false
 	);
 	assert.equal(isPrintRequest(req({ headers: {} }), '/s3cret/print'), false);
+});
+
+test('normalizeNotes keeps only the list items of the release HTML', () => {
+	const html =
+		'<h3>New</h3>\n<ul>\n<li>Application details tab</li>\n<li>Search has <strong>tabs</strong></li>\n</ul>\n' +
+		'<h3>Fixed</h3>\n<ul>\n<li>Dates don&#39;t shift &amp; stay put</li>\n</ul>\n' +
+		'<p>Download the installer for your system below.</p>';
+	assert.deepEqual(normalizeNotes(html), [
+		'Application details tab',
+		'Search has tabs',
+		"Dates don't shift & stay put"
+	]);
+});
+
+test('normalizeNotes falls back to non-heading lines when there is no list', () => {
+	assert.deepEqual(normalizeNotes('<h2>Changes</h2><p>One fix.</p><p>Another.</p>'), ['One fix.', 'Another.']);
+	assert.deepEqual(normalizeNotes('plain line\n\nsecond'), ['plain line', 'second']);
+});
+
+test('normalizeNotes flattens the fullChangelog array form and tolerates empties', () => {
+	assert.deepEqual(normalizeNotes([{ version: '1', note: '<ul><li>A</li></ul>' }, null, { note: '' }]), ['A']);
+	assert.deepEqual(normalizeNotes(null), []);
 });
