@@ -15,10 +15,12 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, create_engine, select
 
 from job_applier import autofill, drafts, job_answers, profiles
-from job_applier.ai import answering, providers
+from job_applier.ai import answering, providers, runs, scoring
 from job_applier.ai import tasks as ai_tasks
 from job_applier.api.app import app
+from job_applier.api.application_info import set_saved_for_later
 from job_applier.api.schemas import ApplicationInfo, CustomAnswer
+from job_applier.config import settings
 from job_applier.autofill import greenhouse
 from job_applier.models.db import (
     FilterStatus,
@@ -137,7 +139,10 @@ def test_fill_plan_types_the_jobs_saved_answer_ahead_of_the_saved_list():
 
 
 @pytest.fixture
-def engine():
+def engine(tmp_path, monkeypatch):
+    # Drafts on disk are per test: a tailored resume one test saves must not be
+    # what the next test answers from.
+    monkeypatch.setattr(settings, "applications_dir", tmp_path / "applications")
     e = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     SQLModel.metadata.create_all(e)
     with Session(e) as s:
@@ -264,13 +269,13 @@ def test_one_row_per_question_however_its_worded(engine):
 
 def test_save_for_later_adds_replaces_and_removes(engine):
     with Session(engine) as s:
-        job_answers.set_saved_for_later(s, WHY, "Because.", True)
-        job_answers.set_saved_for_later(s, "why do you want to work at acme?", "Because!", True)
+        set_saved_for_later(s, WHY, "Because.", True)
+        set_saved_for_later(s, "why do you want to work at acme?", "Because!", True)
         assert _saved_list(s) == [
             ("Notice period?", "2 weeks"),
             ("why do you want to work at acme?", "Because!"),
         ]
-        job_answers.set_saved_for_later(s, WHY, "", False)
+        set_saved_for_later(s, WHY, "", False)
         assert _saved_list(s) == [("Notice period?", "2 weeks")]
 
 
@@ -285,7 +290,7 @@ def test_save_for_later_adds_replaces_and_removes(engine):
 def test_save_for_later_refuses_what_the_list_cant_hold(engine, question, answer, message):
     with Session(engine) as s:
         with pytest.raises(job_answers.AnswerError, match=message):
-            job_answers.set_saved_for_later(s, question, answer, True)
+            set_saved_for_later(s, question, answer, True)
         assert _saved_list(s) == [("Notice period?", "2 weeks")]
 
 
@@ -299,7 +304,7 @@ def test_save_for_later_refuses_a_full_list(engine):
         s.add(p)
         s.commit()
         with pytest.raises(job_answers.AnswerError, match="full"):
-            job_answers.set_saved_for_later(s, WHY, "Because.", True)
+            set_saved_for_later(s, WHY, "Because.", True)
 
 
 def test_answers_belong_to_one_profile(engine):
@@ -453,9 +458,130 @@ def test_api_starts_one_draft_per_job(client, engine, monkeypatch):
     assert started["fn"].keywords["question"] == SCALE
     assert started["fn"].keywords["multiline"] is False
 
-    running = ai_tasks.TaskState(id="x", kind="answer", total=1, ref="7", profile_id=started["profile_id"])
-    monkeypatch.setattr(ai_tasks, "active_task", lambda kind, profile_id=None: running)
-    assert client.post("/api/jobs/7/ai/answer", json={"question": WHY}).status_code == 409
+
+
+def _register(state: ai_tasks.TaskState, monkeypatch) -> None:
+    """Put ``state`` in the runner's registry as a task in flight."""
+    monkeypatch.setitem(ai_tasks._tasks, state.id, state)
+
+
+def test_api_refuses_a_second_draft_for_the_same_job(client, engine, monkeypatch):
+    """Another job's draft running ahead of it doesn't hide this job's."""
+    with Session(engine) as s:
+        set_setting(s, "ai_provider", "claude")
+        pid = profiles.active_profile(s).id
+    monkeypatch.setattr(ai_tasks, "start_task", lambda *a, **k: "t-new")
+    _register(ai_tasks.TaskState(id="a", kind="answer", total=1, ref="99", profile_id=pid), monkeypatch)
+    assert client.post("/api/jobs/7/ai/answer", json={"question": WHY}).status_code == 200
+    _register(ai_tasks.TaskState(id="b", kind="answer", total=1, ref="7", profile_id=pid), monkeypatch)
+    r = client.post("/api/jobs/7/ai/answer", json={"question": WHY})
+    assert r.status_code == 409
+    assert "already being drafted" in r.json()["detail"]
+
+
+def test_api_draft_refuses_a_wordless_question(client, engine, monkeypatch):
+    with Session(engine) as s:
+        set_setting(s, "ai_provider", "claude")
+    monkeypatch.setattr(ai_tasks, "start_task", lambda *a, **k: pytest.fail("started a draft"))
+    r = client.post("/api/jobs/7/ai/answer", json={"question": "???"})
+    assert r.status_code == 422
+    assert r.json()["detail"] == "Type the question first."
+
+
+def test_api_draft_checks_the_batch_profiles_resume(client, engine, monkeypatch):
+    """The resume that counts is the profile the answer is for, not the active one."""
+    with Session(engine) as s:
+        set_setting(s, "ai_provider", "claude")
+        other = SearchProfile(name="Sam", is_active=False)
+        s.add(other)
+        s.commit()
+        oid = other.id
+    monkeypatch.setattr(ai_tasks, "start_task", lambda *a, **k: "t-1")
+    r = client.post("/api/jobs/7/ai/answer", json={"question": WHY, "profile_id": oid})
+    assert r.status_code == 409
+    assert "resume" in r.json()["detail"]
+    assert client.post("/api/jobs/7/ai/answer", json={"question": WHY}).status_code == 200
+
+
+def test_api_adding_a_question_leaves_the_saved_list_alone(client, engine):
+    """Adding a question already in the saved list (no save_for_later sent) must
+    not take it out of that list."""
+    with Session(engine) as s:
+        set_saved_for_later(s, WHY, "Because.", True)
+    r = client.put("/api/jobs/7/answers", json={"question": "why do you want to work at acme"})
+    assert r.status_code == 200
+    with Session(engine) as s:
+        assert (WHY, "Because.") in _saved_list(s)
+
+
+def test_api_saving_your_own_text_clears_the_ai_note(client, engine):
+    with Session(engine) as s:
+        job_answers.upsert(s, 7, WHY, "Draft.", note="Add the team name.")
+    r = client.put("/api/jobs/7/answers", json={"question": WHY, "answer": "Mine."})
+    assert r.json()["note"] is None
+
+
+def test_api_answer_writes_404_an_unknown_profile(client, engine):
+    r = client.put("/api/jobs/7/answers", json={"question": WHY, "answer": "x", "profile_id": 999})
+    assert r.status_code == 404
+    with Session(engine) as s:
+        assert job_answers.for_job(s, 7) == []
+    r = client.delete("/api/jobs/7/answers", params={"question": WHY, "profile_id": 999})
+    assert r.status_code == 404
+
+
+def test_api_delete_is_pinned_to_the_batch_profile(client, engine):
+    with Session(engine) as s:
+        job_answers.upsert(s, 7, WHY, "Ada's")
+        other = SearchProfile(name="Sam", is_active=False)
+        s.add(other)
+        s.commit()
+        oid = other.id
+    client.put("/api/jobs/7/answers", json={"question": WHY, "answer": "Sam's", "profile_id": oid})
+    r = client.delete("/api/jobs/7/answers", params={"question": WHY, "profile_id": oid})
+    assert r.status_code == 204
+    assert {q["question"]: q["answer"] for q in _questions(client)["questions"]}[WHY] == "Ada's"
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda s: job_answers.clean_question("   "),
+        lambda s: job_answers.clean_question("q" * (job_answers.QUESTION_MAX_CHARS + 1)),
+        lambda s: job_answers.upsert(s, 7, WHY, "x" * (job_answers.ANSWER_MAX_CHARS + 1)),
+    ],
+)
+def test_questions_and_answers_have_limits(engine, call):
+    with Session(engine) as s:
+        with pytest.raises(job_answers.AnswerError):
+            call(s)
+        assert job_answers.for_job(s, 7) == []
+
+
+def test_draft_answer_needs_a_resume(engine, monkeypatch):
+    monkeypatch.setattr(providers, "run", lambda *a, **k: pytest.fail("called the AI"))
+    with Session(engine) as s:
+        for r in s.exec(select(Resume)).all():
+            s.delete(r)
+        p = profiles.active_profile(s)
+        p.resume_id = None
+        s.add(p)
+        s.commit()
+        with pytest.raises(scoring.NoActiveResume):
+            answering.draft_answer(s, "claude", s.get(JobPosting, 7), WHY)
+        assert job_answers.for_job(s, 7) == []
+
+
+def test_answer_task_names_its_question_before_it_runs(engine, monkeypatch):
+    """A page reloaded mid-run reads the question being drafted from the task."""
+    seen: list[list[str]] = []
+    state = ai_tasks.TaskState(id="t", kind="answer", total=1, ref="7")
+    monkeypatch.setattr(ai_tasks.TaskState, "publish", lambda self: seen.append(list(self.results)))
+    monkeypatch.setattr(scoring, "open_session", lambda: Session(engine))
+    with pytest.raises(ValueError, match="not found"):
+        runs.run_draft_answer(state, provider="claude", model=None, job_id=999, question=WHY, multiline=True)
+    assert seen == [[WHY]]
+    assert state.done == 0
 
 
 def test_deleting_a_profile_deletes_its_answers(engine):

@@ -14,6 +14,7 @@ from job_applier.contracts import (
     MIN_GHOSTED_AFTER_DAYS,
 )
 from job_applier.countries import MAX_HYBRID_CITIES
+from job_applier.job_answers import ANSWER_MAX_CHARS, QUESTION_MAX_CHARS
 from job_applier.models.db import ApplicationStatus, FilterStatus
 
 
@@ -433,16 +434,18 @@ class JobQuestionsOut(BaseModel):
 
 
 class AnswerDraftIn(BaseModel):
-    question: str = Field(min_length=1, max_length=1000)
+    question: str = Field(min_length=1, max_length=QUESTION_MAX_CHARS)
     multiline: bool = True
     # The Applications window's batch profile; else the active profile.
     profile_id: Optional[int] = Field(default=None, gt=0)
 
 
 class AnswerIn(BaseModel):
-    question: str = Field(min_length=1, max_length=1000)
-    answer: str = Field(default="", max_length=5000)
-    save_for_later: bool = False
+    question: str = Field(min_length=1, max_length=QUESTION_MAX_CHARS)
+    answer: str = Field(default="", max_length=ANSWER_MAX_CHARS)
+    # True adds it to the saved question-and-answer list, False takes it out;
+    # None (a question added without an answer) leaves the list alone.
+    save_for_later: Optional[bool] = None
     profile_id: Optional[int] = Field(default=None, gt=0)
 
 
@@ -459,12 +462,19 @@ class CompanyCoverageOut(BaseModel):
     last_checked_at: Optional[datetime] = None
 
 
+# The saved question-and-answer list's bounds. "Save for later forms" checks
+# them too (``application_info.set_saved_for_later``), to refuse in words.
+SAVED_QUESTION_MAX_CHARS = 300
+SAVED_ANSWER_MAX_CHARS = 2000
+SAVED_ANSWERS_MAX = 50
+
+
 class CustomAnswer(BaseModel):
     """One of the person's own recurring form questions and their answer
     ("Notice period" -> "2 weeks")."""
 
-    question: str = Field(min_length=1, max_length=300)
-    answer: str = Field(default="", max_length=2000)
+    question: str = Field(min_length=1, max_length=SAVED_QUESTION_MAX_CHARS)
+    answer: str = Field(default="", max_length=SAVED_ANSWER_MAX_CHARS)
 
     @field_validator("question", "answer", mode="before")
     @classmethod
@@ -493,7 +503,7 @@ class ApplicationInfo(BaseModel):
     # future require sponsorship?" None means not answered: leave it to the person.
     us_work_authorized: Optional[bool] = None
     needs_sponsorship: Optional[bool] = None
-    custom_answers: list[CustomAnswer] = Field(default_factory=list, max_length=50)
+    custom_answers: list[CustomAnswer] = Field(default_factory=list, max_length=SAVED_ANSWERS_MAX)
 
     @field_validator(
         "first_name", "last_name", "preferred_name", "city", "state", "country", mode="before"

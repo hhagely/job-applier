@@ -259,17 +259,21 @@ def get_task(tid: str) -> "TaskState | None":
     return _tasks.get(tid)
 
 
-def active_task(kind: str, profile_id: Optional[int] = None) -> "TaskState | None":
-    """The running task of ``kind``, if one is in flight. Used to dedupe starts —
-    e.g. score-pending returns the live run instead of queueing a duplicate.
-    With ``profile_id``, only that profile's run counts: one person's scoring run
-    is not a duplicate of another's."""
+def active_task(
+    kind: str, profile_id: Optional[int] = None, *, ref: Optional[str] = None
+) -> "TaskState | None":
+    """The running (or queued) task of ``kind``, if one is in flight. Used to
+    dedupe starts — e.g. score-pending returns the live run instead of queueing a
+    duplicate. With ``profile_id``, only that profile's run counts: one person's
+    scoring run is not a duplicate of another's. With ``ref``, only a run for that
+    entity (e.g. one job's answer) counts."""
     with _lock:
         for state in _tasks.values():
             if (
                 state.kind == kind
                 and state.status == "running"
                 and (profile_id is None or state.profile_id == profile_id)
+                and (ref is None or state.ref == ref)
             ):
                 return state
     return None

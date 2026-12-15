@@ -21,7 +21,7 @@ from sqlmodel import Session
 from job_applier import autofill, job_answers
 from job_applier.ai import model_choice, runs
 from job_applier.ai import tasks as ai_tasks
-from job_applier.api.application_info import active_application_info
+from job_applier.api.application_info import active_application_info, set_saved_for_later
 from job_applier.api.deps import require_ai_ready, require_job
 from job_applier.api.schemas import (
     AnswerDraftIn,
@@ -129,19 +129,21 @@ def get_job_questions(
 def start_ai_answer(
     body: AnswerDraftIn,
     job: JobPosting = Depends(require_job),
-    provider: str = Depends(require_ai_ready),
     session: Session = Depends(get_session),
 ) -> StartTaskOut:
-    """Start drafting an answer to ``body.question`` in the background. One
-    answer at a time per job: a second start while one runs is a 409."""
+    """Start drafting an answer to ``body.question`` in the background. 409 with
+    no provider or no resume (judged for ``body.profile_id`` when given, the
+    profile the answer is for), or while an answer for this job is already being
+    drafted or waiting its turn."""
     _pin_profile(session, body.profile_id)
+    # After pinning: the resume that counts is the answer's profile's.
+    provider = require_ai_ready(session)
     try:
         question = job_answers.clean_question(body.question)
     except job_answers.AnswerError as e:
         raise HTTPException(422, str(e)) from e
     profile_id = session_profile_id(session)
-    running = ai_tasks.active_task(ai_tasks.ANSWER, profile_id)
-    if running is not None and running.ref == str(job.id):
+    if ai_tasks.active_task(ai_tasks.ANSWER, profile_id, ref=str(job.id)) is not None:
         raise HTTPException(409, "An answer for this job is already being drafted.")
     fn = functools.partial(
         runs.run_draft_answer,
@@ -164,12 +166,13 @@ def put_answer(
     session: Session = Depends(get_session),
 ) -> JobQuestionOut:
     """Save the person's answer for the job, and add it to (or take it out of)
-    the saved question-and-answer list per ``save_for_later``. 422 when it's too
-    long, or too long for that list."""
+    the saved question-and-answer list per ``save_for_later`` (None leaves the
+    list alone). 422 when it's too long, or too long for that list."""
     _pin_profile(session, body.profile_id)
     try:
         # The list first: when it refuses, nothing has been written.
-        job_answers.set_saved_for_later(session, body.question, body.answer, body.save_for_later)
+        if body.save_for_later is not None:
+            set_saved_for_later(session, body.question, body.answer, body.save_for_later)
         row = job_answers.upsert(session, job.id, body.question, body.answer)
     except job_answers.AnswerError as e:
         raise HTTPException(422, str(e)) from e

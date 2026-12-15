@@ -110,8 +110,11 @@ def run_draft_answer(
     multiline: bool,
 ) -> None:
     """Worker body: draft an answer to one application question for one job and
-    save it. The page reloads the job's answers when the task settles; the
-    question is echoed in ``results`` so the page can tell which one finished."""
+    save it. The question is published in ``results`` as the run starts, so a
+    page that reloads mid-run can tell which question is being drafted; the page
+    reloads the job's answers when the task settles."""
+    state.results.append(question)
+    state.publish()
     with scoring.open_session() as session:
         job = session.get(JobPosting, job_id)
         if job is None:
@@ -119,7 +122,6 @@ def run_draft_answer(
         answering.draft_answer(
             session, provider, job, question, multiline=multiline, model=model
         )
-    state.results.append(question)
     state.done = 1
     state.publish()
 

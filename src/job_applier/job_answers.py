@@ -6,8 +6,8 @@ so "Why us?" and "why us" are one answer. The AI drafts an answer into a row
 its field when the job's form is filled (``autofill.build_fill_plan``).
 
 "Save for later forms" copies the answer into the profile's recurring
-question-and-answer list (``ApplicationInfo.custom_answers``), which fills the
-same question, worded the same way, on any later form.
+question-and-answer list (``api.application_info.set_saved_for_later``), which
+fills the same question, worded the same way, on any later form.
 """
 
 from __future__ import annotations
@@ -15,10 +15,8 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Optional
 
-from pydantic import ValidationError
 from sqlmodel import Session, select
 
-from job_applier import profiles
 from job_applier.autofill.answers import normalize
 from job_applier.models.db import JobAnswer
 
@@ -26,10 +24,6 @@ from job_applier.models.db import JobAnswer
 # can paste the rest.
 ANSWER_MAX_CHARS = 5000
 QUESTION_MAX_CHARS = 1000
-# CustomAnswer's own bounds (api/schemas.py): a longer question or answer can be
-# kept for the job but not saved for later forms.
-SAVED_QUESTION_MAX_CHARS = 300
-SAVED_ANSWER_MAX_CHARS = 2000
 
 
 class AnswerError(ValueError):
@@ -79,8 +73,8 @@ def upsert(
 ) -> JobAnswer:
     """Save ``answer`` as the job's answer to ``question`` (replacing an earlier
     one) and commit. ``note`` is the AI's "check this" remark, cleared when the
-    person saves their own text. Raises ``AnswerError`` for a blank question or
-    an answer over ``ANSWER_MAX_CHARS``."""
+    person saves their own text. Raises ``AnswerError`` for a blank question, a
+    question over ``QUESTION_MAX_CHARS``, or an answer over ``ANSWER_MAX_CHARS``."""
     question = clean_question(question)
     answer = answer.strip()
     if len(answer) > ANSWER_MAX_CHARS:
@@ -107,55 +101,3 @@ def delete(session: Session, job_id: int, question: str) -> bool:
     session.delete(row)
     session.commit()
     return True
-
-
-def saved_answer(session: Session, question: str) -> Optional[str]:
-    """The answer to ``question`` in the profile's saved question-and-answer list,
-    or None when it isn't there."""
-    from job_applier.api.application_info import active_application_info
-
-    key = question_key(question)
-    info = active_application_info(session)
-    return next((row.answer for row in info.custom_answers if question_key(row.question) == key), None)
-
-
-def set_saved_for_later(session: Session, question: str, answer: str, saved: bool) -> None:
-    """Add ``question``/``answer`` to the profile's saved question-and-answer list
-    (replacing the answer of a question worded the same way), or take it out, and
-    commit. Raises ``AnswerError`` when it's too long for that list or the list
-    is full."""
-    from job_applier.api.application_info import active_application_info
-    from job_applier.api.schemas import ApplicationInfo, CustomAnswer
-
-    question = clean_question(question)
-    key = question_key(question)
-    info = active_application_info(session)
-    rows = [row for row in info.custom_answers if question_key(row.question) != key]
-    if saved:
-        if len(question) > SAVED_QUESTION_MAX_CHARS:
-            raise AnswerError(
-                f"Questions over {SAVED_QUESTION_MAX_CHARS} characters can't be saved for later forms."
-            )
-        if len(answer.strip()) > SAVED_ANSWER_MAX_CHARS:
-            raise AnswerError(
-                f"Answers over {SAVED_ANSWER_MAX_CHARS} characters can't be saved for later forms."
-            )
-        if not answer.strip():
-            raise AnswerError("Write an answer before saving it for later forms.")
-        rows.append(CustomAnswer(question=question, answer=answer.strip()))
-    elif len(rows) == len(info.custom_answers):
-        return  # wasn't saved; nothing to change
-    try:
-        updated = ApplicationInfo.model_validate(
-            {**info.model_dump(), "custom_answers": [r.model_dump() for r in rows]}
-        )
-    except ValidationError as e:  # the list's own cap
-        raise AnswerError(
-            "Your saved answers list is full. Remove one in Application details first."
-        ) from e
-    p = profiles.active_profile(session)
-    if p is None:
-        raise AnswerError("Create a profile first.")
-    p.application_info = updated.model_dump()
-    session.add(p)
-    session.commit()

@@ -32,7 +32,8 @@ const PARTITION = 'persist:apply';
 // The job list's width; the apply page fills the rest of the window. Wide enough
 // to edit a drafted answer in.
 const LIST_WIDTH = 400;
-// The longest answer Insert types (the backend's own cap on a saved answer).
+// The longest answer Insert types: a copy of job_answers.ANSWER_MAX_CHARS, the
+// backend's cap on a saved answer.
 const MAX_ANSWER_CHARS = 5000;
 // How long to wait for an apply page's form, and for a dropdown's options.
 const FORM_TIMEOUT_MS = 20000;
