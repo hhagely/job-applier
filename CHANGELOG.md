@@ -17,6 +17,15 @@ titles hidden in a comment as raw material. `make release-tag` refuses to tag un
 the TODO is replaced. The newest version goes first.
 -->
 
+## v0.10.0
+
+- TODO: replace with the user-facing notes for this release.
+
+<!-- Merged since the last release (raw material, not the notes):
+  - Write user-facing release notes and check for updates hourly
+  - Draft answers to written application questions
+-->
+
 ## v0.9.0
 
 ### New
