@@ -141,14 +141,19 @@ async function openApplications(ids, profileId) {
 	batchProfileId = profileId;
 	const added = jobs.add(ids);
 	if (selectedId === null && added.length) selectedId = added[0];
-	if (!win || win.isDestroyed()) {
-		await openWindow();
-	} else {
-		if (added.length) await win.loadURL(listUrl());
-		if (win.isMinimized()) win.restore();
-		win.focus();
+	try {
+		if (!win || win.isDestroyed()) {
+			await openWindow();
+		} else {
+			if (added.length) await win.loadURL(listUrl());
+			if (win.isMinimized()) win.restore();
+			win.focus();
+		}
+	} finally {
+		// Start the jobs even when the list page's load is cut short (a second
+		// Fill reloading it mid-load); the page catches up from getState.
+		pump();
 	}
-	pump();
 	return { added: added.length };
 }
 
