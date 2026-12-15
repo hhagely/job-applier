@@ -51,6 +51,7 @@ from pathlib import Path
 
 # Reuse the single-source-of-truth stamp logic.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import changelog  # noqa: E402
 import stamp_version  # noqa: E402
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -58,7 +59,7 @@ _INIT_REL = "src/job_applier/__init__.py"
 _INIT = _REPO_ROOT / _INIT_REL
 _PYPROJECT = _REPO_ROOT / "pyproject.toml"
 _UV_LOCK = _REPO_ROOT / "uv.lock"
-_CHANGELOG_REL = "CHANGELOG.md"
+_CHANGELOG_REL = changelog.FILE_NAME
 _CHANGELOG = _REPO_ROOT / _CHANGELOG_REL
 _DEFAULT_BRANCH = "main"
 
@@ -68,12 +69,6 @@ _VERSION_ASSIGN_RE = re.compile(r'^__version__\s*=\s*["\']([^"\']+)["\']', re.MU
 _PLAIN_VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 _BUMP_KINDS = ("major", "minor", "patch")
 
-# The line `prepare` seeds a new CHANGELOG.md section with; `tag` refuses to release
-# while it's still there.
-NOTES_TODO = "TODO: replace with the user-facing notes for this release."
-_HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
-_VERSION_HEADING_RE = re.compile(r"^## v?\d", re.MULTILINE)
-_BULLET_RE = re.compile(r"^\s*[-*] \S", re.MULTILINE)
 
 
 def _die(msg: str) -> "None":
@@ -162,77 +157,14 @@ def _bumped(current: str, kind: str) -> str:
     return f"{major}.{minor}.{patch + 1}"
 
 
-def _masked(text: str) -> str:
-    """*text* with HTML comments blanked out, offsets unchanged.
-
-    Headings are searched in this, so a ``## vX.Y.Z`` written inside a comment
-    (the guidance at the top of CHANGELOG.md, say) is never taken for a section.
-    """
-    return _HTML_COMMENT_RE.sub(lambda m: re.sub(r"[^\n]", " ", m.group()), text)
-
-
-def changelog_section(text: str, version: str) -> str | None:
-    """The body of CHANGELOG.md's ``## vX.Y.Z`` section, comments removed, or None.
-
-    HTML comments are dropped because the body becomes the GitHub release text,
-    which the update popover reads.
-    """
-    heading = re.compile(rf"^## v?{re.escape(version)}(?=[ \t]|$).*$", re.MULTILINE)
-    masked = _masked(text)
-    m = heading.search(masked)
-    if not m:
-        return None
-    nxt = _VERSION_HEADING_RE.search(masked, m.end())
-    body = text[m.end() : nxt.start() if nxt else len(text)]
-    return _HTML_COMMENT_RE.sub("", body).strip()
-
-
-def notes_problem(text: str, version: str) -> str | None:
-    """Why CHANGELOG.md *text* isn't ready to release *version*, or None if it is."""
-    section = changelog_section(text, version)
-    if section is None:
-        return f"{_CHANGELOG_REL} has no '## v{version}' section"
-    if NOTES_TODO in section:
-        return f"{_CHANGELOG_REL}'s v{version} section still has its TODO line"
-    if not _BULLET_RE.search(section):
-        return f"{_CHANGELOG_REL}'s v{version} section has no bullet points"
-    return None
-
-
-def scaffold_section(version: str, titles: list[str]) -> str:
-    """A new CHANGELOG.md section: the TODO line plus *titles* as hidden raw material."""
-    raw = "\n".join(f"  - {t}" for t in titles) or "  (none found)"
-    return (
-        f"## v{version}\n\n"
-        f"- {NOTES_TODO}\n\n"
-        "<!-- Merged since the last release (raw material, not the notes):\n"
-        f"{raw}\n-->\n"
-    )
-
-
-def with_section(text: str, section: str) -> str:
-    """*text* with *section* inserted above the newest version's section."""
-    m = _VERSION_HEADING_RE.search(_masked(text))
-    if not m:
-        return text.rstrip("\n") + "\n\n" + section
-    return text[: m.start()] + section + "\n" + text[m.start() :]
-
-
 def _merged_titles(ref: str) -> list[str]:
     """PR titles merged into *ref* since the last tag (empty if none can be found)."""
     try:
         last = _git("describe", "--tags", "--abbrev=0", ref, capture=True)
     except subprocess.CalledProcessError:
         return []
-    log = _git("log", "--first-parent", "--format=%s%x1f%b%x1e", f"{last}..{ref}", capture=True)
-    titles = []
-    for entry in filter(None, (e.strip() for e in log.split("\x1e"))):
-        subject, _, body = entry.partition("\x1f")
-        # A merge commit's subject is "Merge pull request #N from ..."; the PR title
-        # is the first line of its body.
-        first = body.strip().splitlines()[0] if body.strip() else ""
-        titles.append(first if subject.startswith("Merge pull request") and first else subject)
-    return titles
+    log = _git("log", "--first-parent", f"--format={changelog.LOG_FORMAT}", f"{last}..{ref}", capture=True)
+    return changelog.titles_from_log(log)
 
 
 def _take_bump(args: list[str]) -> str | None:
@@ -341,11 +273,11 @@ def prepare(argv: list[str]) -> int:
             'job-applier version in uv.lock',
         )
         stamp_version.stamp()  # desktop/package.json
-        changelog = _CHANGELOG.read_text(encoding="utf-8") if _CHANGELOG.exists() else ""
-        needs_notes = changelog_section(changelog, version) is None
+        notes = _CHANGELOG.read_text(encoding="utf-8") if _CHANGELOG.exists() else ""
+        needs_notes = changelog.section(notes, version) is None
         if needs_notes:
-            section = scaffold_section(version, _merged_titles("HEAD"))
-            _CHANGELOG.write_text(with_section(changelog, section), encoding="utf-8")
+            scaffold = changelog.scaffold(version, _merged_titles("HEAD"))
+            _CHANGELOG.write_text(changelog.with_section(notes, scaffold), encoding="utf-8")
         _git("add", _INIT_REL, "pyproject.toml", "uv.lock", "desktop/package.json", _CHANGELOG_REL)
         _git("commit", "-m", f"Release {tag}")
         _git("push", "-u", "origin", branch)
@@ -415,10 +347,10 @@ def tag_release(argv: list[str]) -> int:
             f"merge the release PR first (make release VERSION={version})"
         )
     try:
-        changelog = _git("show", f"origin/{_DEFAULT_BRANCH}:{_CHANGELOG_REL}", capture=True)
+        notes = _git("show", f"origin/{_DEFAULT_BRANCH}:{_CHANGELOG_REL}", capture=True)
     except subprocess.CalledProcessError:
-        changelog = ""
-    problem = notes_problem(changelog, version)
+        notes = ""
+    problem = changelog.problem(notes, version)
     if problem:
         _die(f"{problem} on origin/{_DEFAULT_BRANCH}; write the user-facing notes, merge, then re-run")
     sha = _git("rev-parse", f"origin/{_DEFAULT_BRANCH}", capture=True)
@@ -446,13 +378,13 @@ def print_notes(argv: list[str]) -> int:
         _die("usage: release.py notes X.Y.Z")
     version = argv[0].lstrip("vV")
     text = _CHANGELOG.read_text(encoding="utf-8") if _CHANGELOG.exists() else ""
-    problem = notes_problem(text, version)
+    problem = changelog.problem(text, version)
     if problem:
         _die(problem)
     # release.yml redirects this to a file on every OS. Windows would write it in
     # the locale code page (or fail on a character it lacks), and gh reads UTF-8.
     sys.stdout.reconfigure(encoding="utf-8")
-    print(changelog_section(text, version))
+    print(changelog.section(text, version))
     return 0
 
 
