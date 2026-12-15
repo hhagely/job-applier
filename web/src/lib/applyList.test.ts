@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyStateLabel, MAX_APPLY_JOBS, parseApplyIds } from './applyList';
+import { applyStateLabel, canMarkApplied, MAX_APPLY_JOBS, parseApplyIds } from './applyList';
 import type { ApplyJob } from './desktop';
 
 const job = (over: Partial<ApplyJob>): ApplyJob => ({
@@ -49,7 +49,27 @@ describe('applyStateLabel', () => {
 		expect(applyStateLabel(job({ state }))).toBe(label);
 	});
 
+	it('counts what has been entered while filling', () => {
+		expect(applyStateLabel(job({ state: 'filling', filled: 3 }))).toBe('Filling… 3 done');
+	});
+
 	it('reads Waiting before the window reports the job', () => {
 		expect(applyStateLabel(undefined)).toBe('Waiting');
 	});
+});
+
+describe('canMarkApplied', () => {
+	it.each([null, 'new', 'interested', 'drafted', 'archived'] as const)(
+		'offers it from %s',
+		(status) => {
+			expect(canMarkApplied(status)).toBe(true);
+		}
+	);
+
+	it.each(['applied', 'screening', 'interviewing', 'rejected', 'no_response'] as const)(
+		'never moves %s back to applied',
+		(status) => {
+			expect(canMarkApplied(status)).toBe(false);
+		}
+	);
 });

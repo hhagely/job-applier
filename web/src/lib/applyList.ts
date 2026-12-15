@@ -1,5 +1,6 @@
 // The Applications window's job list (/apply): reading its `ids` query param and
 // the words for each job's state.
+import type { ApplicationStatus } from '$lib/api';
 import type { ApplyJob } from '$lib/desktop';
 
 /** Same cap as the window's own (desktop/apply-jobs.js MAX_JOBS). */
@@ -40,4 +41,22 @@ export function applyStateLabel(job: ApplyJob | undefined): string {
 		case 'submitted':
 			return 'Submitted';
 	}
+}
+
+/** Statuses that come before "applied", including "archived" (never pursued,
+ * so applying moves it forward). From any other (applied, screening,
+ * interviewing, rejected, no_response), marking applied would move the
+ * application's history backwards. */
+const BEFORE_APPLIED: readonly (ApplicationStatus | null)[] = [
+	null,
+	'new',
+	'interested',
+	'drafted',
+	'archived'
+];
+
+/** Whether a job's "Mark applied" is offered: only while its status is still
+ * before "applied" (no status counts as before). */
+export function canMarkApplied(status: ApplicationStatus | null): boolean {
+	return BEFORE_APPLIED.includes(status);
 }

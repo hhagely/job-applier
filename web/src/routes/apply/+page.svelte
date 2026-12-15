@@ -6,22 +6,29 @@
 	import { onMount } from 'svelte';
 	import { enhance } from '$app/forms';
 	import { actionErrorMessage } from '$lib/actionResult';
-	import { applyStateLabel } from '$lib/applyList';
+	import { statusLabel } from '$lib/api';
+	import { applyStateLabel, canMarkApplied } from '$lib/applyList';
 	import { defaultFollowupDate } from '$lib/date';
-	import { desktop, type ApplyJob, type ApplySnapshot } from '$lib/desktop';
+	import { desktop, type ApplyJob, type ApplySnapshot, type DesktopApply } from '$lib/desktop';
 	import { toast } from '$lib/toast.svelte';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
 
-	const bridge = desktop()?.apply ?? null;
+	// The bridge exists only in the desktop app, and only in the browser: read it
+	// after mount, so the server render and the first client render agree.
+	let bridge = $state<DesktopApply | null>(null);
+	let mounted = $state(false);
 	let snapshot = $state<ApplySnapshot | null>(null);
 	let marking = $state<number | null>(null);
 
 	onMount(() => {
-		if (!bridge) return;
-		const off = bridge.onEvent((s) => (snapshot = s));
-		bridge.getState().then((s) => {
+		mounted = true;
+		const apply = desktop()?.apply ?? null;
+		bridge = apply;
+		if (!apply) return;
+		const off = apply.onEvent((s) => (snapshot = s));
+		apply.getState().then((s) => {
 			if (s) snapshot = s;
 		});
 		return off;
@@ -53,9 +60,9 @@
 		</p>
 	</header>
 
-	{#if !bridge}
+	{#if mounted && !bridge}
 		<p class="empty">Open this from the Queue in the desktop app.</p>
-	{:else if rows.length === 0}
+	{:else if mounted && rows.length === 0}
 		<p class="empty">No applications open. Pick jobs on the Queue and click Fill applications.</p>
 	{/if}
 
@@ -91,8 +98,8 @@
 						{/if}
 
 						<div class="actions">
-							{#if row.status === 'applied'}
-								<span class="pill">Already marked applied</span>
+							{#if row.status !== null && !canMarkApplied(row.status)}
+								<span class="pill">Already {statusLabel(row.status).toLowerCase()}</span>
 							{:else}
 								<form
 									method="POST"
@@ -248,7 +255,7 @@
 		background: var(--warn);
 	}
 	.dot.good {
-		background: var(--good);
+		background: var(--strong);
 	}
 	.dot.bad {
 		background: var(--bad);

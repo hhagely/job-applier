@@ -1,7 +1,7 @@
 // The Applications window's job list (desktop/apply.js opens /apply?ids=…). The
 // window itself fills in the apply pages; this page names the jobs and records
 // "applied" once the person has submitted one.
-import { api } from '$lib/api';
+import { api, type ApplicationStatus } from '$lib/api';
 import { serverApiBase } from '$lib/apiBase.server';
 import { parseApplyIds } from '$lib/applyList';
 import { positiveId } from '$lib/forms.server';
@@ -15,7 +15,7 @@ export interface ApplyListJob {
 	title: string;
 	company: string | null;
 	url: string;
-	status: string | null;
+	status: ApplicationStatus | null;
 }
 
 export const load: PageServerLoad = async ({ url, fetch }) => {
