@@ -17,6 +17,10 @@ if TYPE_CHECKING:
     from job_applier.api.schemas import ApplicationInfo
 
 _NON_WORD_RE = re.compile(r"[^a-z0-9]+")
+# Words that turn a sponsorship question around in ways a keyword match can't
+# follow ("...and do not require sponsorship?"). Normalizing splits "doesn't"
+# into "doesn t", so the stems are listed too.
+_NEGATIONS = frozenset({"not", "no", "never", "don", "doesn", "won", "isn", "aren", "cannot"})
 _WEBSITE_WORDS = ("website", "portfolio", "personal site", "personal url", "blog")
 _AUTHORIZED_WORDS = (
     "authorized",
@@ -62,13 +66,7 @@ def yes_no_for(label: str, info: ApplicationInfo) -> Optional[bool]:
     if text_countries(label):
         return None
     if "sponsor" in norm:
-        if info.needs_sponsorship is None:
-            return None
-        return (
-            (not info.needs_sponsorship)
-            if "without" in norm
-            else info.needs_sponsorship
-        )
+        return _sponsorship_answer(norm.split(), info)
     if "work" in norm and any(w in norm for w in _AUTHORIZED_WORDS):
         if "permanent" in norm:
             if info.us_work_authorized is False or info.needs_sponsorship is True:
@@ -78,6 +76,22 @@ def yes_no_for(label: str, info: ApplicationInfo) -> Optional[bool]:
             return None
         return info.us_work_authorized
     return None
+
+
+def _sponsorship_answer(words: list[str], info: ApplicationInfo) -> Optional[bool]:
+    """The answer to a sponsorship question, worded plainly ("Will you require
+    sponsorship?") or inverted by a "without" just before it ("Can you work in the
+    US without sponsorship?"). Any other wording is left for the person: another
+    negation ("do not require sponsorship"), a "without" that qualifies something
+    else ("sponsorship to work without restriction"), or two questions in one
+    ("authorized ... and require sponsorship")."""
+    if info.needs_sponsorship is None:
+        return None
+    at = next(i for i, w in enumerate(words) if "sponsor" in w)
+    before, after = words[:at], words[at + 1 :]
+    if _NEGATIONS & set(words) or "without" in after or "and" in before:
+        return None
+    return (not info.needs_sponsorship) if "without" in before else info.needs_sponsorship
 
 
 def custom_answer_for(label: str, info: ApplicationInfo) -> Optional[str]:

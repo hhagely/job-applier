@@ -15,10 +15,10 @@ from sqlmodel import Session
 from job_applier import drafts, pdf, profiles
 from job_applier.ai import model_choice, runs
 from job_applier.ai import tasks as ai_tasks
-from job_applier.api.application_info import read_stored
+from job_applier.api.application_info import active_application_info
 from job_applier.api.deps import require_ai_ready, require_job
 from job_applier.api.schemas import DraftIn, DraftOut, StartTaskOut
-from job_applier.models.db import JobPosting, SearchProfile, get_session
+from job_applier.models.db import JobPosting, get_session
 from job_applier.models.scoping import session_profile_id
 from job_applier.pdf import PdfRendererUnavailable
 
@@ -156,8 +156,7 @@ def draft_print_html(
 def _download_name(session: Session, kind: drafts.DraftKind) -> str:
     """The same name the draft is attached under (``drafts.upload_filename``), so a
     file downloaded to upload by hand doesn't carry the job id."""
-    profile = session.get(SearchProfile, profiles.ensure_profile_id(session))
-    info = read_stored(profile.application_info if profile else None)
+    info = active_application_info(session)
     return drafts.upload_filename(kind, info.first_name, info.last_name)
 
 

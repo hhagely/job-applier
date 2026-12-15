@@ -72,7 +72,10 @@ def fetch_questions(source_id: str, *, client: Optional[httpx.Client] = None) ->
         if resp.status_code == 404:
             raise FormUnavailable("This posting is no longer open on Greenhouse.")
         resp.raise_for_status()
-        payload = resp.json()
+        try:
+            payload = resp.json()
+        except ValueError as e:  # an HTML error page, a truncated body
+            raise httpx.DecodingError("Greenhouse returned something other than JSON") from e
     finally:
         if own:
             client.close()

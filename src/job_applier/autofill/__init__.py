@@ -66,11 +66,12 @@ def build_fill_plan(
         )
     try:
         url = greenhouse.apply_url(job.source_id)
-        payload = greenhouse.fetch_questions(job.source_id, client=client)
     except ValueError:
         return FillPlan(
             **base, supported=False, reason="This posting's Greenhouse id is unreadable.", apply_url=job.url
         )
+    try:
+        payload = greenhouse.fetch_questions(job.source_id, client=client)
     except FormUnavailable as e:
         return FillPlan(**base, supported=False, reason=str(e), apply_url=job.url)
     steps, needs_you = greenhouse.build_steps(payload, info, pdfs)

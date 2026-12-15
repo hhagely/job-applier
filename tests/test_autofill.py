@@ -12,7 +12,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.pool import StaticPool
-from sqlmodel import Session, SQLModel, create_engine
+from sqlmodel import Session, SQLModel, create_engine, select
 
 from job_applier import autofill, drafts
 from job_applier.api.app import app
@@ -66,6 +66,12 @@ def test_url_for(label, expected):
             False,
         ),
         ("Are you able to work in the US without sponsorship?", True),
+        # Wording a keyword match can't follow is left for the person.
+        ("Do you have work authorization that does not require visa sponsorship?", None),
+        ("Are you authorized to work in the US and do not require sponsorship?", None),
+        ("Will you require sponsorship to work without restriction in the US?", None),
+        ("Are you authorized to work here and will you need sponsorship?", None),
+        ("Don't you need sponsorship?", None),
         ("Are you legally authorized to work in the United States?", True),
         (
             "Are you authorized to work in the UK?",
@@ -394,3 +400,47 @@ def test_draft_downloads_use_the_upload_name(client, path, kind, name):
         assert "7" not in r.headers["content-disposition"]
     finally:
         pdf.unlink()
+
+
+def test_plan_for_an_unreadable_greenhouse_id():
+    job = _job(source_id="acme")
+    plan = autofill.build_fill_plan(job, INFO, profile_id=1, client=_client())
+    assert not plan.supported
+    assert plan.reason == "This posting's Greenhouse id is unreadable."
+    assert plan.apply_url == job.url
+
+
+@pytest.mark.parametrize("body", [[], None, "oops"])
+def test_plan_raises_when_greenhouse_sends_no_job(body):
+    with pytest.raises(httpx.HTTPError):
+        autofill.build_fill_plan(_job(), INFO, profile_id=1, client=_client(200, body))
+
+
+def test_plan_raises_when_greenhouse_sends_something_other_than_json():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text="<html>Down for maintenance</html>")
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    with pytest.raises(httpx.DecodingError):
+        autofill.build_fill_plan(_job(), INFO, profile_id=1, client=client)
+
+
+def test_api_pins_the_plan_to_the_batch_profile(client, monkeypatch):
+    """A batch started under one profile keeps its details after a switch."""
+    monkeypatch.setattr(greenhouse, "fetch_questions", lambda source_id, client=None: FIXTURE)
+    session = next(app.dependency_overrides[get_session]())
+    other = SearchProfile(
+        name="Other", is_active=False, application_info={"email": "other@example.com"}
+    )
+    session.add(other)
+    session.commit()
+    first = session.exec(select(SearchProfile).where(SearchProfile.name == "Default")).one()
+
+    def email(params):
+        body = client.get("/api/jobs/7/fill-plan", params=params).json()
+        return {s["field_id"]: s["value"] for s in body["steps"]}.get("email")
+
+    assert email({}) == "ada@example.com"  # the active profile
+    assert email({"profile_id": other.id}) == "other@example.com"
+    assert email({"profile_id": first.id}) == "ada@example.com"
+    assert client.get("/api/jobs/7/fill-plan", params={"profile_id": 999}).status_code == 404
