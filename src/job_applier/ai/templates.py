@@ -2,7 +2,9 @@
 
 One module-level cache backs every prompt file (``score.md``, ``score_batch.md``,
 ``draft.md``, ``suggest.md``, ``answer.md``); ``render_job_prompt`` is the shared render for the
-single-job score and draft prompts, which differ only in the template file. The
+single-job score, draft and answer prompts; score and draft differ only in the
+template file, and the answer prompt also fills ``untrusted`` / ``extra``
+placeholders (``QUESTION``, ``LENGTH_RULE``). The
 scoring, drafting, and suggest flows previously each carried their own template
 loader (in two cache flavors) and near-identical placeholder substitution.
 """
@@ -56,7 +58,7 @@ def render_job_prompt(
     untrusted: Optional[dict[str, str]] = None,
     extra: Optional[dict[str, str]] = None,
 ) -> str:
-    """Render a single-job prompt (score or draft) from ``template_name``.
+    """Render a single-job prompt (score, draft or answer) from ``template_name``.
 
     Title, company, and location are scraped too, so they pass through
     :func:`prompt_safety.clean_field`; placeholders are filled in one pass
