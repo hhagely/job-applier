@@ -4,6 +4,7 @@
 	import { fmtDateTime as fmtUpdated } from '$lib/date';
 	import { draftCart } from '$lib/draftCart.svelte';
 	import TailoredDraftCard from '$lib/TailoredDraftCard.svelte';
+	import JobQuestionsCard from '$lib/JobQuestionsCard.svelte';
 	import StatusTrackingCard from '$lib/StatusTrackingCard.svelte';
 	import ScoreBreakdown from '$lib/ScoreBreakdown.svelte';
 	import JobDescription from '$lib/JobDescription.svelte';
@@ -121,6 +122,13 @@
 					{apiBase}
 					onDraftChange={() => invalidateAll()}
 				/>
+			</div>
+		</div>
+
+		<div class="card">
+			<div class="card-h"><h2>Application questions</h2></div>
+			<div class="card-b">
+				<JobQuestionsCard jobId={job.id} questions={data.questions} {hasProvider} />
 			</div>
 		</div>
 

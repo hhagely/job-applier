@@ -41,6 +41,11 @@ class NeedsYou(BaseModel):
 
     label: str
     required: bool
+    # Set for a question answered by typing (a text box or text area), which an
+    # answer saved for the job can fill: the field's element id, and whether it
+    # takes more than one line.
+    field_id: Optional[str] = None
+    multiline: bool = False
 
 
 class FillPlan(BaseModel):

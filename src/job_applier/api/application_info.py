@@ -13,8 +13,14 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import ValidationError
 from sqlmodel import Session
 
-from job_applier import applicant, profiles
-from job_applier.api.schemas import ApplicationInfo
+from job_applier import applicant, job_answers, profiles
+from job_applier.api.schemas import (
+    SAVED_ANSWER_MAX_CHARS,
+    SAVED_ANSWERS_MAX,
+    SAVED_QUESTION_MAX_CHARS,
+    ApplicationInfo,
+    CustomAnswer,
+)
 from job_applier.models.db import get_session
 
 log = logging.getLogger(__name__)
@@ -45,6 +51,42 @@ def active_application_info(session: Session) -> ApplicationInfo:
     pinned to a profile reads that one); empty when no profile exists yet."""
     p = profiles.active_profile(session)
     return read_stored(p.application_info if p is not None else {})
+
+
+def set_saved_for_later(session: Session, question: str, answer: str, saved: bool) -> None:
+    """Add ``question``/``answer`` to the profile's saved question-and-answer list
+    (replacing the answer of a question worded the same way), or take it out, and
+    commit. Raises ``job_answers.AnswerError`` for a blank or too-long question,
+    an answer that's blank or too long for the list, a full list, or no profile."""
+    question = job_answers.clean_question(question)
+    key = job_answers.question_key(question)
+    info = active_application_info(session)
+    rows = [row for row in info.custom_answers if job_answers.question_key(row.question) != key]
+    if saved:
+        answer = answer.strip()
+        if len(question) > SAVED_QUESTION_MAX_CHARS:
+            raise job_answers.AnswerError(
+                f"Questions over {SAVED_QUESTION_MAX_CHARS} characters can't be saved for later forms."
+            )
+        if len(answer) > SAVED_ANSWER_MAX_CHARS:
+            raise job_answers.AnswerError(
+                f"Answers over {SAVED_ANSWER_MAX_CHARS} characters can't be saved for later forms."
+            )
+        if not answer:
+            raise job_answers.AnswerError("Write an answer before saving it for later forms.")
+        if len(rows) >= SAVED_ANSWERS_MAX:
+            raise job_answers.AnswerError(
+                "Your saved answers list is full. Remove one in Application details first."
+            )
+        rows.append(CustomAnswer(question=question, answer=answer))
+    elif len(rows) == len(info.custom_answers):
+        return  # wasn't saved; nothing to change
+    p = profiles.active_profile(session)
+    if p is None:
+        raise job_answers.AnswerError("Create a profile first.")
+    p.application_info = info.model_copy(update={"custom_answers": rows}).model_dump()
+    session.add(p)
+    session.commit()
 
 
 @router.get("/api/application-info", response_model=ApplicationInfo)

@@ -33,7 +33,8 @@ contextBridge.exposeInMainWorld('desktop', {
 		},
 		select: (jobId) => ipcRenderer.send('apply:select', jobId),
 		retry: (jobId) => ipcRenderer.send('apply:retry', jobId),
-		remove: (jobId) => ipcRenderer.send('apply:remove', jobId)
+		remove: (jobId) => ipcRenderer.send('apply:remove', jobId),
+		insert: (jobId, question, text) => ipcRenderer.invoke('apply:insert', jobId, question, text)
 	},
 	// Auto-update bridge (electron-updater lives in the main process). `onEvent`
 	// streams typed events (checking/available/not-available/progress/downloaded/

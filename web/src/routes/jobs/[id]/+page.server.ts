@@ -28,7 +28,10 @@ export const load: PageServerLoad = async ({ params, fetch }) => {
 		]);
 		const canonical =
 			job.duplicate_of != null ? await api.getJob(fetch, serverApiBase(), job.duplicate_of) : null;
-		return { job, draft, scoreHistory, canonical };
+		// Streamed: reading the form's questions is a call to the job site, and the
+		// page shouldn't wait on it. A failure just leaves the card empty.
+		const questions = api.getJobQuestions(fetch, serverApiBase(), id).catch(() => null);
+		return { job, draft, scoreHistory, canonical, questions };
 	} catch (e) {
 		throw error(loadStatus(e), errorReason(e));
 	}

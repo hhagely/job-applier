@@ -139,6 +139,16 @@ CREATE TABLE jobprofilelink (
     linked_at DATETIME,
     PRIMARY KEY (job_id, search_profile_id)
 );
+CREATE TABLE jobanswer (
+    id INTEGER NOT NULL PRIMARY KEY,
+    job_id INTEGER NOT NULL,
+    profile_id INTEGER NOT NULL,
+    question VARCHAR NOT NULL,
+    question_key VARCHAR NOT NULL,
+    answer VARCHAR NOT NULL,
+    note VARCHAR,
+    updated_at DATETIME NOT NULL
+);
 """
 
 _LEGACY_TABLES = frozenset(re.findall(r"CREATE TABLE (\w+)", _LEGACY_SCHEMA))

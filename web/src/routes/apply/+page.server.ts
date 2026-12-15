@@ -1,7 +1,7 @@
 // The Applications window's job list (desktop/apply.js opens /apply?ids=…). The
 // window itself fills in the apply pages; this page names the jobs and records
 // "applied" once the person has submitted one.
-import { api, type ApplicationStatus } from '$lib/api';
+import { api, type ApplicationStatus, type JobQuestions } from '$lib/api';
 import { serverApiBase } from '$lib/apiBase.server';
 import { parseApplyIds } from '$lib/applyList';
 import { positiveId } from '$lib/forms.server';
@@ -38,10 +38,20 @@ export const load: PageServerLoad = async ({ url, fetch }) => {
 			missing.push(ids[i]);
 		}
 	});
-	return { jobs, missing, profileId: batchProfile(url.searchParams.get('profile')) };
+	const profileId = batchProfile(url.searchParams.get('profile'));
+	// Streamed, one entry per job: each is a call to the job site.
+	const questions = Promise.all(
+		jobs.map((j) =>
+			api
+				.getJobQuestions(fetch, base, j.id, profileId)
+				.then((q): [number, JobQuestions | null] => [j.id, q])
+				.catch((): [number, JobQuestions | null] => [j.id, null])
+		)
+	).then((pairs) => Object.fromEntries(pairs) as Record<number, JobQuestions | null>);
+	return { jobs, missing, profileId, questions };
 };
 
-const { setStatus } = jobActions('field');
+const { setStatus, draftAnswer, saveAnswer, deleteAnswer } = jobActions('field');
 
 /** The batch's profile (`profile` on the window's URL, a hidden field in each
  * form): positive id, or null when the window named none. */
@@ -67,5 +77,10 @@ export const actions: Actions = {
 			}
 		}
 		return setStatus(event);
-	}
+	},
+	// The answer actions save to the batch's profile (the form's profile_id), so
+	// they're safe after a profile switch.
+	draftAnswer,
+	saveAnswer,
+	deleteAnswer
 };

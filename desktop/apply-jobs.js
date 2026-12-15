@@ -46,8 +46,41 @@ function uploadName(fileName, filePath) {
 	return plain ? fileName : path.basename(String(filePath));
 }
 
+// A question's wording reduced to lowercase words, the way the backend keys
+// answers ("Why us?*" -> "why us").
+function questionKey(label) {
+	return String(label ?? '')
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/g, ' ')
+		.trim();
+}
+
+// The plan's typed-answer fields, by question key -> element id: the text steps
+// it fills and the text questions it leaves for the person. Insert (an answer
+// typed into the open form) looks a question up here, so the list page names a
+// question, never an element.
+function textFields(plan) {
+	const fields = {};
+	for (const step of plan?.steps ?? []) {
+		if (step.kind === 'text' && step.field_id) fields[questionKey(step.label)] = step.field_id;
+	}
+	for (const q of plan?.needs_you ?? []) {
+		if (q.field_id) fields[questionKey(q.label)] = q.field_id;
+	}
+	return fields;
+}
+
 function freshJob(id) {
-	return { id, state: 'queued', message: null, url: null, hasDraft: null, filled: 0, needsYou: [] };
+	return {
+		id,
+		state: 'queued',
+		message: null,
+		url: null,
+		hasDraft: null,
+		filled: 0,
+		needsYou: [],
+		textFields: {}
+	};
 }
 
 class ApplyJobs {
@@ -97,9 +130,22 @@ class ApplyJobs {
 	snapshot(selectedId) {
 		return {
 			selectedId: this.jobs.has(selectedId) ? selectedId : null,
-			jobs: [...this.jobs.values()].map((j) => ({ ...j, needsYou: [...j.needsYou] }))
+			// textFields stays in the main process.
+			jobs: [...this.jobs.values()].map(({ textFields: _fields, ...j }) => ({
+				...j,
+				needsYou: [...j.needsYou]
+			}))
 		};
 	}
 }
 
-module.exports = { ApplyJobs, CONCURRENCY, MAX_JOBS, isWebUrl, parseJobIds, uploadName };
+module.exports = {
+	ApplyJobs,
+	CONCURRENCY,
+	MAX_JOBS,
+	isWebUrl,
+	parseJobIds,
+	questionKey,
+	textFields,
+	uploadName
+};

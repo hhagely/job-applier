@@ -10,6 +10,9 @@
 	import { applyStateLabel, canMarkApplied } from '$lib/applyList';
 	import { defaultFollowupDate } from '$lib/date';
 	import { desktop, type ApplyJob, type ApplySnapshot, type DesktopApply } from '$lib/desktop';
+	import type { JobQuestions } from '$lib/api';
+	import JobQuestionsCard from '$lib/JobQuestionsCard.svelte';
+	import { questionKey } from '$lib/jobQuestions';
 	import { toast } from '$lib/toast.svelte';
 	import type { PageData } from './$types';
 
@@ -39,6 +42,34 @@
 	// still names it until the next load.
 	let rows = $derived(snapshot ? data.jobs.filter((j) => byId.has(j.id)) : data.jobs);
 	let selectedId = $derived(snapshot?.selectedId ?? null);
+
+	// Each job's written questions, streamed by the loader. Kept from the last
+	// load while a reload is in flight, so the open card doesn't blank out.
+	let questionsByJob = $state<Record<number, JobQuestions | null> | null>(null);
+	$effect(() => {
+		let stale = false;
+		data.questions.then((q) => {
+			if (!stale) questionsByJob = q;
+		});
+		return () => {
+			stale = true;
+		};
+	});
+	const hasProvider = $derived(Boolean(data.aiProvider));
+
+	/** "Left for you", minus the written questions the answers card lists. */
+	function leftForYou(job: ApplyJob, questions: JobQuestions | null | undefined) {
+		const onCard = new Set(
+			(questions?.questions ?? []).filter((q) => q.on_form).map((q) => questionKey(q.question))
+		);
+		return job.needsYou.filter((q) => !onCard.has(questionKey(q.label)));
+	}
+
+	async function insert(jobId: number, question: string, text: string): Promise<string | null> {
+		if (!bridge) return 'Open this from the desktop app.';
+		const result = await bridge.insert(jobId, question, text);
+		return result.ok ? null : result.message;
+	}
 
 	function tone(job: ApplyJob | undefined): string {
 		if (!job) return 'idle';
@@ -81,6 +112,7 @@
 				</button>
 
 				{#if selected && job}
+					{@const left = leftForYou(job, questionsByJob?.[row.id])}
 					<div class="detail">
 						{#if job.message}<p class="message">{job.message}</p>{/if}
 						{#if job.hasDraft === false && job.state !== 'unsupported'}
@@ -88,13 +120,28 @@
 								No tailored draft for this job, so no resume was attached.
 							</p>
 						{/if}
-						{#if job.needsYou.length}
+						{#if left.length}
 							<p class="label">Left for you</p>
 							<ul class="questions">
-								{#each job.needsYou as q, i (i)}
+								{#each left as q, i (i)}
 									<li>{q.label}{#if q.required}<span class="req" title="Required"> *</span>{/if}</li>
 								{/each}
 							</ul>
+						{/if}
+
+						<p class="label">Written questions</p>
+						{#if questionsByJob === null}
+							<p class="message">Reading the application's questions…</p>
+						{:else}
+							<JobQuestionsCard
+								jobId={row.id}
+								questions={questionsByJob[row.id] ?? null}
+								{hasProvider}
+								profileId={data.profileId}
+								onInsert={job.state === 'ready' || job.state === 'filling'
+									? (question, text) => insert(row.id, question, text)
+									: undefined}
+							/>
 						{/if}
 
 						<div class="actions">
@@ -168,7 +215,7 @@
 <style>
 	/* Matches LIST_WIDTH in desktop/apply.js: the apply page covers the rest. */
 	.column {
-		width: 340px;
+		width: 400px;
 		height: 100vh;
 		overflow-y: auto;
 		box-sizing: border-box;
@@ -280,6 +327,7 @@
 		color: var(--bad);
 	}
 	.actions {
+		margin-top: 0.75rem;
 		display: flex;
 		flex-wrap: wrap;
 		gap: 0.4rem;
