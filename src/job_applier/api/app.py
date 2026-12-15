@@ -9,6 +9,7 @@ from sqlalchemy.exc import OperationalError
 
 from job_applier import __version__, backup, startup
 from job_applier.ai import tasks as ai_tasks
+from job_applier.api import application_info as application_info_router
 from job_applier.api import backup as backup_router
 from job_applier.api import blacklist as blacklist_router
 from job_applier.api import companies as companies_router
@@ -102,6 +103,7 @@ app.include_router(drafts_router.router)
 app.include_router(blacklist_router.router)
 app.include_router(watchlist_router.router)
 app.include_router(preferences_router.router)
+app.include_router(application_info_router.router)
 app.include_router(scrape_router.router)
 app.include_router(backup_router.router)
 app.include_router(jobs_router.router)

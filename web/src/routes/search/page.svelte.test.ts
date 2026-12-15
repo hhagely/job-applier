@@ -2,14 +2,18 @@ import { fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { ActionResult, SubmitFunction } from '@sveltejs/kit';
-import type { SearchProfile } from '$lib/api';
+import type { ApplicationInfo, SearchProfile } from '$lib/api';
+import { emptyApplicationInfo } from '$lib/applicationInfo';
 
 // Keep each enhanced form's submit handler (keyed by its action) so a test can
 // play a form-action result through it.
-const { submits, applyAction } = vi.hoisted(() => ({
+const { submits, applyAction, pageState } = vi.hoisted(() => ({
 	submits: new Map<string, SubmitFunction>(),
-	applyAction: vi.fn()
+	applyAction: vi.fn(),
+	// The tab comes from ?tab= in the URL; a test sets it with `openTab`.
+	pageState: { url: new URL('http://localhost/search') }
 }));
+vi.mock('$app/state', () => ({ page: pageState }));
 vi.mock('$app/forms', () => ({
 	enhance: (form: HTMLFormElement, submit?: SubmitFunction) => {
 		if (submit) submits.set(form.getAttribute('action') ?? '', submit);
@@ -36,7 +40,12 @@ function suggestTask(overrides: Partial<TaskSnapshot> = {}): TaskSnapshot {
 	};
 }
 
+function openTab(tab: string | null): void {
+	pageState.url = new URL(`http://localhost/search${tab ? `?tab=${tab}` : ''}`);
+}
+
 afterEach(() => {
+	openTab(null);
 	taskStream.tasks = {};
 	submits.clear();
 	applyAction.mockReset();
@@ -90,6 +99,7 @@ function data(overrides = {}) {
 		blacklist: [],
 		watched: [],
 		countries: [{ code: 'GB', name: 'United Kingdom', aliases: ['GBR', 'UK', 'Britain'] }],
+		applicationInfo: emptyApplicationInfo() as ApplicationInfo | null,
 		coverage: {
 			total: 1432,
 			enabled: 1430,
@@ -206,6 +216,7 @@ describe('search page company blacklist', () => {
 	});
 
 	it('lists blacklisted companies with their reason and a remove control', () => {
+		openTab('companies');
 		const props = data({
 			blacklist: [
 				{ id: 1, name: 'Evil Corp', normalized_name: 'evil', reason: 'no remote', created_at: '' },
@@ -232,6 +243,7 @@ describe('search page company check', () => {
 	});
 
 	it('lists added companies with their board and a remove control', () => {
+		openTab('companies');
 		const props = data({
 			watched: [
 				{
@@ -292,7 +304,7 @@ describe('search page Where you can work', () => {
 		await addCountry('uk');
 
 		expect(screen.getByText('United Kingdom')).toBeInTheDocument();
-		await fireEvent.click(screen.getByLabelText(/visa sponsorship/));
+		await fireEvent.click(screen.getByRole('checkbox', { name: /visa sponsorship/ }));
 		await fireEvent.input(screen.getByPlaceholderText(/Edinburgh, Glasgow/), {
 			target: { value: 'Edinburgh, Glasgow' }
 		});
@@ -317,5 +329,96 @@ describe('search page Where you can work', () => {
 		expect(marketsField(container)).toEqual([
 			{ country: 'GB', needs_sponsorship: false, hybrid_cities: ['Glasgow'] }
 		]);
+	});
+});
+
+describe('search page tabs', () => {
+	const panelOf = (el: HTMLElement) => el.closest('.sp-panel') as HTMLElement;
+
+	it('opens on Criteria, with its Save button in the header', () => {
+		render(Page, { props: { data: data(), form: null } });
+		expect(screen.getByRole('link', { name: 'Criteria' })).toHaveAttribute('aria-current', 'page');
+		expect(screen.getByRole('button', { name: 'Save criteria' })).toBeInTheDocument();
+		expect(panelOf(screen.getByText('Companies searched'))).not.toBeVisible();
+	});
+
+	it('falls back to Criteria for an unknown tab', () => {
+		openTab('nope');
+		render(Page, { props: { data: data(), form: null } });
+		expect(screen.getByRole('link', { name: 'Criteria' })).toHaveAttribute('aria-current', 'page');
+	});
+
+	it('shows the companies cards on the Companies tab, without the criteria Save', () => {
+		openTab('companies');
+		render(Page, { props: { data: data(), form: null } });
+		expect(screen.getByRole('link', { name: 'Companies' })).toHaveAttribute('aria-current', 'page');
+		expect(panelOf(screen.getByText('Companies searched'))).toBeVisible();
+		expect(screen.queryByRole('button', { name: 'Save criteria' })).toBeNull();
+	});
+
+	it('links each tab by its ?tab= value', () => {
+		render(Page, { props: { data: data(), form: null } });
+		expect(screen.getByRole('link', { name: 'Application details' })).toHaveAttribute(
+			'href',
+			'?tab=details'
+		);
+	});
+
+	it('shows the saved application details on their tab', () => {
+		openTab('details');
+		const info = { ...emptyApplicationInfo(), email: 'ada@example.com' };
+		render(Page, { props: { data: data({ applicationInfo: info }), form: null } });
+		expect(screen.getByRole('textbox', { name: 'Email' })).toHaveValue('ada@example.com');
+	});
+
+	it('keeps what was typed, with the reason, after a refused save', () => {
+		openTab('details');
+		const typed = { ...emptyApplicationInfo(), phone: 'call me' };
+		render(Page, {
+			props: {
+				data: data(),
+				form: { detailsError: 'phone: not a phone number', detailsDraft: typed }
+			}
+		});
+		expect(screen.getByRole('textbox', { name: 'Phone' })).toHaveValue('call me');
+		expect(screen.getByText('phone: not a phone number')).toBeInTheDocument();
+	});
+
+	it("keeps unsaved typing and an unsaved fill through another action's reload", async () => {
+		openTab('details');
+		const stored = { ...emptyApplicationInfo(), email: 'ada@example.com' };
+		const filled = { ...stored, city: 'St Louis' };
+		const { rerender } = render(Page, {
+			props: { data: data({ applicationInfo: stored }), form: { detailsDraft: filled, detailsFilled: 1 } }
+		});
+		const phone = screen.getByRole('textbox', { name: 'Phone' });
+		await fireEvent.input(phone, { target: { value: '314 555 0123' } });
+
+		// A blacklist add elsewhere on the page: new form result, reloaded data
+		// (a fresh object with the same stored content).
+		await rerender({
+			data: data({ applicationInfo: { ...stored } }),
+			form: { blacklistOk: true, blacklistMessage: 'Added.' }
+		});
+		expect(screen.getByRole('textbox', { name: 'Phone' })).toHaveValue('314 555 0123');
+		expect(screen.getByRole('textbox', { name: 'City' })).toHaveValue('St Louis');
+	});
+
+	it('re-seeds from the stored details after a successful save', async () => {
+		openTab('details');
+		const filled = { ...emptyApplicationInfo(), city: 'St Louis' };
+		const { rerender } = render(Page, {
+			props: { data: data(), form: { detailsDraft: filled, detailsFilled: 1 } }
+		});
+		const saved = { ...emptyApplicationInfo(), city: 'Kirkwood' };
+		await rerender({ data: data({ applicationInfo: saved }), form: { detailsSaved: true } });
+		expect(screen.getByRole('textbox', { name: 'City' })).toHaveValue('Kirkwood');
+	});
+
+	it("says so rather than offering an empty form when the details didn't load", () => {
+		openTab('details');
+		render(Page, { props: { data: data({ applicationInfo: null }), form: null } });
+		expect(screen.getByText(/Couldn't load your application details/)).toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: 'Save details' })).toBeNull();
 	});
 });

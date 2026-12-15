@@ -349,6 +349,7 @@ src/job_applier/
   profiles.py  # Profile lifecycle: active profile, resumes, queue scoping
   services.py  # Shared queries/mutations (queue, scores, statuses, search) for routes + AI
   blacklist.py / watchlist.py / preferences.py  # Company blacklist, hand-added boards, per-profile settings
+  applicant.py # Application details (routine form answers, per profile) + reading them from the resume (no AI)
   drafts.py    # Tailored resume / cover-letter markdown + PDF persistence (rendering in pdf.py)
   backup/      # Backup / restore zips of the DB + resumes + drafts (Settings → Backups)
   startup.py   # Data-dir prep shared by app launch and restore (migrations, seeding)
@@ -360,7 +361,7 @@ web/           # SvelteKit app
   src/lib/draftCart.svelte.ts                          # cross-route draft cart (Svelte rune-based store)
   src/routes/+page.{svelte,server.ts}                  # queue (persisted filters, source/status/ease chips)
   src/routes/jobs/[id]/+page.{svelte,server.ts}        # detail, status form actions, rubric popover, drafts
-  src/routes/search/+page.{svelte,server.ts}           # search profile editor (review /suggest-roles draft) + company black/whitelist
+  src/routes/search/+page.{svelte,server.ts}           # tabs (?tab=): criteria (+ /suggest-roles draft), companies (black/whitelist), application details
   src/routes/followups/+page.{svelte,server.ts}        # applied jobs past their follow-up date
   src/routes/resume/+page.{svelte,server.ts}           # resume upload + view
   src/routes/settings/+page.{svelte,server.ts}         # AI provider, preferences, backups (lib/BackupCard.svelte)

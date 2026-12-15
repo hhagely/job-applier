@@ -25,6 +25,7 @@ and the services layer can all import it without a cycle.
 from __future__ import annotations
 
 import logging
+from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -228,6 +229,8 @@ def create_profile(
         p.home_state = src.home_state
         p.markets = [dict(m) for m in src.markets or []]
         p.min_salary = src.min_salary
+        # A copy is usually the same person searching differently.
+        p.application_info = deepcopy(src.application_info or {})
         if src.resume_id is not None:
             src_resume = owned_resume(session, src.id, src.resume_id)
     session.add(p)

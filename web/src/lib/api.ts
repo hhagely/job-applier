@@ -362,6 +362,34 @@ export interface Resume {
 /** A resume without its extracted text: one row of the active profile's resume list. */
 export type ResumeSummary = Pick<Resume, 'id' | 'original_filename' | 'is_active' | 'uploaded_at'>;
 
+/** One of the person's own recurring form questions and its answer. */
+export interface CustomAnswer {
+	question: string;
+	answer: string;
+}
+
+/**
+ * The routine answers application forms ask for, one set per profile, edited on
+ * /search?tab=details. Mirrors `ApplicationInfo` in api/schemas.py. Null means not filled in;
+ * for the two yes/no questions it means "leave it to me".
+ */
+export interface ApplicationInfo {
+	first_name: string | null;
+	last_name: string | null;
+	preferred_name: string | null;
+	email: string | null;
+	phone: string | null;
+	city: string | null;
+	state: string | null;
+	country: string | null;
+	linkedin_url: string | null;
+	github_url: string | null;
+	website_url: string | null;
+	us_work_authorized: boolean | null;
+	needs_sponsorship: boolean | null;
+	custom_answers: CustomAnswer[];
+}
+
 export type ProviderTier = 'recommended' | 'best-effort';
 
 export interface Provider {
@@ -484,14 +512,36 @@ export function errorReason(e: unknown): string {
 	return typeof message === 'string' && message ? message : 'request failed';
 }
 
-/** FastAPI puts the human-facing reason in `detail`; pull it out when present. */
+/** FastAPI puts the human-facing reason in `detail`; pull it out when present.
+ *  A request-validation 422 carries a list instead, one entry per bad field
+ *  (`{loc: ['body', 'email'], msg: 'Value error, not an email address'}`), which
+ *  becomes one readable line: `email: not an email address`. */
 function parseDetail(body: string): string | undefined {
 	try {
 		const parsed = JSON.parse(body);
-		return typeof parsed?.detail === 'string' ? parsed.detail : undefined;
+		if (typeof parsed?.detail === 'string') return parsed.detail;
+		if (Array.isArray(parsed?.detail)) return validationDetail(parsed.detail);
+		return undefined;
 	} catch {
 		return undefined; // not JSON — callers fall back to the raw message
 	}
+}
+
+function validationDetail(items: unknown[]): string | undefined {
+	const lines = items.flatMap((item) => {
+		const { loc, msg } = (item ?? {}) as { loc?: unknown; msg?: unknown };
+		if (typeof msg !== 'string') return [];
+		const reason = msg.replace(/^Value error, /, '');
+		// Drop the leading 'body' / 'query'; keep a list index as "custom_answers 2".
+		const where = Array.isArray(loc)
+			? loc
+					.slice(1)
+					.map((p) => (typeof p === 'number' ? String(p + 1) : String(p)))
+					.join(' ')
+			: '';
+		return [where ? `${where}: ${reason}` : reason];
+	});
+	return lines.length ? lines.join('; ') : undefined;
 }
 
 /** Throw the `ApiError` for a failed response, carrying its status and the
@@ -682,6 +732,21 @@ export const api = {
 
 	getCurrentResume: (fetchFn: FetchFn, base: string) =>
 		callOptional<Resume>(fetchFn, base, '/api/resume/current'),
+
+	/** The active profile's application details. */
+	getApplicationInfo: (fetchFn: FetchFn, base: string) =>
+		call<ApplicationInfo>(fetchFn, base, '/api/application-info'),
+
+	/** Replace the active profile's application details (422 on a bad email, phone or URL). */
+	setApplicationInfo: (fetchFn: FetchFn, base: string, info: ApplicationInfo) =>
+		call<ApplicationInfo>(fetchFn, base, '/api/application-info', {
+			method: 'PUT',
+			body: JSON.stringify(info)
+		}),
+
+	/** Details read from the active resume's text, as suggestions (nothing is saved). */
+	getApplicationInfoFromResume: (fetchFn: FetchFn, base: string) =>
+		call<ApplicationInfo>(fetchFn, base, '/api/application-info/from-resume'),
 
 	/** The active profile's resumes, newest first. */
 	listResumes: (fetchFn: FetchFn, base: string) =>

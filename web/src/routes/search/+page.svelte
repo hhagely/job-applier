@@ -1,9 +1,11 @@
 <script lang="ts">
 	import { applyAction, enhance } from '$app/forms';
+	import { page } from '$app/state';
 	import type { SubmitFunction } from '@sveltejs/kit';
 	import { whileBusy } from '$lib/busy';
 	import { untrack } from 'svelte';
 	import ScoreProgress from '$lib/ScoreProgress.svelte';
+	import ApplicationDetailsCard from '$lib/ApplicationDetailsCard.svelte';
 	import BlacklistCard from '$lib/BlacklistCard.svelte';
 	import CompanyCoverageCard from '$lib/CompanyCoverageCard.svelte';
 	import MarketsField from '$lib/MarketsField.svelte';
@@ -11,9 +13,42 @@
 	import WatchedCompaniesCard from '$lib/WatchedCompaniesCard.svelte';
 	import { US_STATES } from '$lib/usStates';
 	import { createTaskRunner } from '$lib/taskRunner.svelte';
+	import type { ApplicationInfo } from '$lib/api';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
+
+	// The page's three sections, one shown at a time. The tab lives in the URL
+	// (?tab=companies), so a reload or a link lands on it, and the form actions
+	// (which enhance without navigating) leave you where you were. Every panel
+	// stays mounted and is only hidden, so unsaved edits survive a tab switch.
+	const TABS = [
+		{ id: 'criteria', label: 'Criteria', sub: 'What the ingest filter keeps. One entry per line — commas also work.' },
+		{ id: 'companies', label: 'Companies', sub: 'Which companies are searched, and which are never shown.' },
+		{ id: 'details', label: 'Application details', sub: 'The basics application forms ask for, kept for this profile.' }
+	] as const;
+	type TabId = (typeof TABS)[number]['id'];
+	let tab = $derived.by((): TabId => {
+		const asked = page.url.searchParams.get('tab');
+		return TABS.find((t) => t.id === asked)?.id ?? 'criteria';
+	});
+	let tabSub = $derived(TABS.find((t) => t.id === tab)!.sub);
+
+	// What the details tab shows: a draft a details action handed back (a fill
+	// from the resume, or a save the API refused), else what's stored. The draft
+	// is held here rather than read off `form`, because any other action on the
+	// page (a blacklist add, Save criteria) replaces `form` and would drop it; a
+	// successful details save is what retires it.
+	let detailsDraft = $state<ApplicationInfo | null>(null);
+	$effect(() => {
+		if (form && 'detailsDraft' in form && form.detailsDraft) detailsDraft = form.detailsDraft;
+		else if (form && 'detailsSaved' in form) detailsDraft = null;
+	});
+	let detailsSource = $derived(detailsDraft ?? data.applicationInfo);
+	// The card seeds its fields once, so it's re-seeded (re-keyed) only when the
+	// details themselves change. Keying on content, not object identity, keeps
+	// unsaved typing through the reload every other action's success triggers.
+	let detailsKey = $derived(JSON.stringify(detailsSource));
 
 	let profile = $derived(form?.profile ?? data.profile);
 	let saving = $state(false);
@@ -90,11 +125,13 @@
 <div class="view-head">
 	<div class="vh-titles">
 		<h1>Search profiles</h1>
-		<div class="vh-sub">What the ingest filter keeps. One entry per line — commas also work.</div>
+		<div class="vh-sub">{tabSub}</div>
 	</div>
-	<div class="vh-actions">
-		<button type="submit" form="save-form" class="btn primary" disabled={saving}>{saving ? 'Saving…' : 'Save criteria'}</button>
-	</div>
+	{#if tab === 'criteria'}
+		<div class="vh-actions">
+			<button type="submit" form="save-form" class="btn primary" disabled={saving}>{saving ? 'Saving…' : 'Save criteria'}</button>
+		</div>
+	{/if}
 </div>
 
 <div class="view-body">
@@ -115,6 +152,19 @@
 			/>
 		{/if}
 
+		<nav class="sp-tabs" aria-label="Search profile sections">
+			{#each TABS as t (t.id)}
+				<a
+					class="sp-tab"
+					href={`?tab=${t.id}`}
+					aria-current={tab === t.id ? 'page' : undefined}
+					data-sveltekit-noscroll
+					data-sveltekit-replacestate>{t.label}</a
+				>
+			{/each}
+		</nav>
+
+		<div class="stack sp-panel" hidden={tab !== 'criteria'}>
 		{#if profile.using_defaults}
 			<p class="banner info">
 				This profile's criteria are empty — the filter is using built-in defaults.
@@ -272,7 +322,9 @@
 				</div>
 			</form>
 		</div>
+		</div>
 
+		<div class="stack sp-panel" hidden={tab !== 'companies'}>
 		<CompanyCoverageCard
 			coverage={data.coverage}
 			error={form && 'coverageError' in form ? form.coverageError : undefined}
@@ -290,10 +342,64 @@
 			error={form && 'blacklistError' in form ? form.blacklistError : undefined}
 			message={form?.blacklistOk && 'blacklistMessage' in form ? form.blacklistMessage || undefined : undefined}
 		/>
+		</div>
+
+		<div class="stack sp-panel" hidden={tab !== 'details'}>
+			{#if detailsSource}
+				{#key detailsKey}
+					<ApplicationDetailsCard
+						info={detailsSource}
+						hasResume={data.hasResume}
+						error={form && 'detailsError' in form ? form.detailsError : null}
+						saved={Boolean(form && 'detailsSaved' in form && form.detailsSaved)}
+						filled={form && 'detailsFilled' in form ? form.detailsFilled : null}
+					/>
+				{/key}
+			{:else}
+				<div class="card">
+					<div class="card-h"><h3>Application details</h3></div>
+					<div class="card-b">
+						<p class="err-text" style="margin:0">Couldn't load your application details. Reload to try again.</p>
+					</div>
+				</div>
+			{/if}
+		</div>
 	</div>
 </div>
 
 <style>
+	.sp-tabs {
+		display: flex;
+		gap: 4px;
+		padding: 3px;
+		background: var(--bg);
+		border: 1px solid var(--border);
+		border-radius: 9px;
+		align-self: flex-start;
+	}
+	.sp-tab {
+		padding: 0 14px;
+		height: 30px;
+		border-radius: 7px;
+		font-size: 12.5px;
+		font-weight: 560;
+		color: var(--muted);
+		display: flex;
+		align-items: center;
+		text-decoration: none;
+	}
+	.sp-tab:hover {
+		color: var(--fg);
+	}
+	.sp-tab[aria-current='page'] {
+		background: var(--surface);
+		color: var(--fg);
+		box-shadow: 0 1px 3px oklch(0% 0 0 / 0.16);
+	}
+	/* .stack sets display:flex, which would beat the hidden attribute. */
+	.sp-panel[hidden] {
+		display: none;
+	}
 	.state-select {
 		max-width: 320px;
 	}
