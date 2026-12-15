@@ -1,21 +1,42 @@
-import { api, errorReason, type Market, type SearchProfileBody } from '$lib/api';
+import {
+	api,
+	errorReason,
+	type ApplicationInfo,
+	type Market,
+	type SearchProfileBody
+} from '$lib/api';
+import { applicationInfoFromForm, mergeSuggestions } from '$lib/applicationInfo';
 import { serverApiBase } from '$lib/apiBase.server';
 import { failStatus, formId } from '$lib/forms.server';
 import { fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ fetch }) => {
-	const [profile, profiles, resumes, blacklist, coverage, watched, countries] = await Promise.all([
-		api.getSearchProfile(fetch, serverApiBase()),
-		api.listSearchProfiles(fetch, serverApiBase()),
-		api.listResumes(fetch, serverApiBase()),
-		api.listBlacklist(fetch, serverApiBase()),
-		api.getCompanyCoverage(fetch, serverApiBase()),
-		api.listWatchedCompanies(fetch, serverApiBase()),
-		api.listCountries(fetch, serverApiBase())
-	]);
+	const [profile, profiles, resumes, blacklist, coverage, watched, countries, applicationInfo] =
+		await Promise.all([
+			api.getSearchProfile(fetch, serverApiBase()),
+			api.listSearchProfiles(fetch, serverApiBase()),
+			api.listResumes(fetch, serverApiBase()),
+			api.listBlacklist(fetch, serverApiBase()),
+			api.getCompanyCoverage(fetch, serverApiBase()),
+			api.listWatchedCompanies(fetch, serverApiBase()),
+			api.listCountries(fetch, serverApiBase()),
+			// Null on a failed read, so the tab says so instead of offering an empty
+			// form whose Save would wipe the stored details.
+			api.getApplicationInfo(fetch, serverApiBase()).catch((): ApplicationInfo | null => null)
+		]);
 	const hasResume = resumes.some((r) => r.is_active);
-	return { profile, profiles, resumes, hasResume, blacklist, coverage, watched, countries };
+	return {
+		profile,
+		profiles,
+		resumes,
+		hasResume,
+		blacklist,
+		coverage,
+		watched,
+		countries,
+		applicationInfo
+	};
 };
 
 function splitList(raw: FormDataEntryValue | null): string[] {
@@ -67,6 +88,33 @@ function readProfile(form: FormData): SearchProfileBody {
 }
 
 export const actions: Actions = {
+	// --- Application details (the Application details tab). Both actions post the
+	// whole form, so a failed save or a fill from the resume hands back what was
+	// typed (`detailsDraft`) rather than losing unsaved edits.
+	saveDetails: async ({ request, fetch }) => {
+		const info = applicationInfoFromForm(await request.formData());
+		try {
+			await api.setApplicationInfo(fetch, serverApiBase(), info);
+		} catch (e) {
+			return fail(failStatus(e), { detailsError: errorReason(e), detailsDraft: info });
+		}
+		return { detailsSaved: true };
+	},
+
+	// Fill the empty fields from the resume. Nothing is saved: the person reviews
+	// the result and clicks Save.
+	fillFromResume: async ({ request, fetch }) => {
+		const typed = applicationInfoFromForm(await request.formData());
+		let found;
+		try {
+			found = await api.getApplicationInfoFromResume(fetch, serverApiBase());
+		} catch (e) {
+			return fail(failStatus(e), { detailsError: errorReason(e), detailsDraft: typed });
+		}
+		const { info, filled } = mergeSuggestions(typed, found);
+		return { detailsDraft: info, detailsFilled: filled };
+	},
+
 	// --- Profiles: only one is active, the one the UI shows; it owns the resume in use.
 	createProfile: async ({ request, fetch }) => {
 		const form = await request.formData();

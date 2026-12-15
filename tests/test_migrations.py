@@ -229,6 +229,11 @@ def test_migration_adds_searchprofile_home_state(tmp_path, monkeypatch):
     assert "home_state" in _cols(db_path, "searchprofile")
 
 
+def test_migration_adds_searchprofile_application_info(tmp_path, monkeypatch):
+    db_path, _ = _run_startup(tmp_path, monkeypatch)
+    assert "application_info" in _cols(db_path, "searchprofile")
+
+
 def _run_startup_with(tmp_path, monkeypatch, seed_sql: str):
     """Like ``_run_startup`` but with rows in the legacy DB before migrating."""
     db_path = tmp_path / "legacy.db"

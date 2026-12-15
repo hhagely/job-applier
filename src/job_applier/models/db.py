@@ -310,6 +310,12 @@ class SearchProfile(SQLModel, table=True):
     # one with no salary, or one in another currency, is never dropped on it.
     # Per profile, so people sharing an install don't see each other's.
     min_salary: Optional[int] = None
+    # The person's routine application-form answers (name, contact details,
+    # links, work authorization, their own recurring Q&A), edited on /search's
+    # Application details tab.
+    # Shape and validation live in ``applicant``; never read by the filter or
+    # any AI flow. Per profile because a profile is a person.
+    application_info: dict = Field(default_factory=dict, sa_column=Column(JSON))
     # Reference: skills extracted from the user's resume by the LLM. Not used by
     # the filter directly — surfaced in the UI so the user can see what informed
     # the recommendations.

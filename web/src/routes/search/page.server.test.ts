@@ -12,7 +12,9 @@ const { api } = vi.hoisted(() => ({
 		saveSearchProfile: vi.fn(),
 		getSearchProfile: vi.fn(),
 		clearRecommendations: vi.fn(),
-		startSuggestRoles: vi.fn()
+		startSuggestRoles: vi.fn(),
+		setApplicationInfo: vi.fn(),
+		getApplicationInfoFromResume: vi.fn()
 	}
 }));
 vi.mock('$lib/api', async (importOriginal) => ({
@@ -21,6 +23,7 @@ vi.mock('$lib/api', async (importOriginal) => ({
 }));
 
 import { ApiError } from '$lib/api';
+import { emptyApplicationInfo } from '$lib/applicationInfo';
 import { actions } from './+page.server';
 
 type Failure = { status: number; data: { profileError?: string; error?: string } };
@@ -225,5 +228,52 @@ describe('suggest', () => {
 		const r = (await run('suggest', {})) as Failure;
 		expect(r.status).toBe(409);
 		expect(r.data.error).toMatch(/no active resume/);
+	});
+});
+
+describe('application details actions', () => {
+	it('saves the parsed form', async () => {
+		api.setApplicationInfo.mockResolvedValue({});
+		expect(await run('saveDetails', { first_name: ' Ada ', us_work_authorized: 'yes' })).toEqual({
+			detailsSaved: true
+		});
+		const [, , info] = api.setApplicationInfo.mock.calls[0];
+		expect(info).toMatchObject({ first_name: 'Ada', us_work_authorized: true, email: null });
+	});
+
+	it('hands back what was typed, with the reason, when the API refuses it', async () => {
+		api.setApplicationInfo.mockRejectedValue(new ApiError('bad', 422, 'email: not an email address'));
+		const r = (await run('saveDetails', { first_name: 'Ada', email: 'nope' })) as {
+			status: number;
+			data: { detailsError: string; detailsDraft: { first_name: string; email: string } };
+		};
+		expect(r.status).toBe(422);
+		expect(r.data.detailsError).toBe('email: not an email address');
+		expect(r.data.detailsDraft).toMatchObject({ first_name: 'Ada', email: 'nope' });
+	});
+
+	it('fills only the empty fields from the resume, without saving', async () => {
+		api.getApplicationInfoFromResume.mockResolvedValue({
+			...emptyApplicationInfo(),
+			email: 'resume@example.com',
+			city: 'St Louis'
+		});
+		const r = (await run('fillFromResume', { email: 'typed@example.com' })) as {
+			detailsDraft: { email: string; city: string };
+			detailsFilled: number;
+		};
+		expect(r.detailsDraft).toMatchObject({ email: 'typed@example.com', city: 'St Louis' });
+		expect(r.detailsFilled).toBe(1);
+		expect(api.setApplicationInfo).not.toHaveBeenCalled();
+	});
+
+	it('keeps the typed values when there is no resume to read', async () => {
+		api.getApplicationInfoFromResume.mockRejectedValue(new ApiError('none', 404, 'no resume'));
+		const r = (await run('fillFromResume', { phone: '314 555 0123' })) as {
+			status: number;
+			data: { detailsDraft: { phone: string } };
+		};
+		expect(r.status).toBe(404);
+		expect(r.data.detailsDraft.phone).toBe('314 555 0123');
 	});
 });

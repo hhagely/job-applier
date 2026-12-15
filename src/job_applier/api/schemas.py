@@ -4,8 +4,9 @@ from datetime import datetime
 from enum import Enum
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
+from job_applier import applicant
 from job_applier.contracts import (
     MAX_BACKUP_KEEP,
     MAX_GHOSTED_AFTER_DAYS,
@@ -414,6 +415,65 @@ class CompanyCoverageOut(BaseModel):
     # When the discovery pass last RAN (not when a row last changed): a run that
     # finds nothing new still counts as "we looked". None until the first run.
     last_checked_at: Optional[datetime] = None
+
+
+class CustomAnswer(BaseModel):
+    """One of the person's own recurring form questions and their answer
+    ("Notice period" -> "2 weeks")."""
+
+    question: str = Field(min_length=1, max_length=300)
+    answer: str = Field(default="", max_length=2000)
+
+    @field_validator("question", "answer", mode="before")
+    @classmethod
+    def _strip(cls, v: object) -> object:
+        return v.strip() if isinstance(v, str) else v
+
+
+class ApplicationInfo(BaseModel):
+    """The routine answers application forms ask for, one set per profile
+    (``applicant``). Every field is optional; blank text is stored as null.
+    Used for reading and for the PUT, which replaces the whole set."""
+
+    first_name: Optional[str] = Field(default=None, max_length=100)
+    last_name: Optional[str] = Field(default=None, max_length=100)
+    # What they go by, when forms ask ("Preferred name").
+    preferred_name: Optional[str] = Field(default=None, max_length=100)
+    email: Optional[str] = Field(default=None, max_length=254)
+    phone: Optional[str] = Field(default=None, max_length=40)
+    city: Optional[str] = Field(default=None, max_length=100)
+    state: Optional[str] = Field(default=None, max_length=100)
+    country: Optional[str] = Field(default=None, max_length=100)
+    linkedin_url: Optional[str] = Field(default=None, max_length=500)
+    github_url: Optional[str] = Field(default=None, max_length=500)
+    website_url: Optional[str] = Field(default=None, max_length=500)
+    # "Are you legally authorized to work in the US?" / "Will you now or in the
+    # future require sponsorship?" None means not answered: leave it to the person.
+    us_work_authorized: Optional[bool] = None
+    needs_sponsorship: Optional[bool] = None
+    custom_answers: list[CustomAnswer] = Field(default_factory=list, max_length=50)
+
+    @field_validator(
+        "first_name", "last_name", "preferred_name", "city", "state", "country", mode="before"
+    )
+    @classmethod
+    def _text(cls, v: object) -> object:
+        return applicant.clean_text(v) if isinstance(v, str) else v
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def _email(cls, v: object) -> object:
+        return applicant.clean_email(v) if isinstance(v, str) else v
+
+    @field_validator("phone", mode="before")
+    @classmethod
+    def _phone(cls, v: object) -> object:
+        return applicant.clean_phone(v) if isinstance(v, str) else v
+
+    @field_validator("linkedin_url", "github_url", "website_url", mode="before")
+    @classmethod
+    def _url(cls, v: object) -> object:
+        return applicant.clean_url(v) if isinstance(v, str) else v
 
 
 class PreferencesOut(BaseModel):

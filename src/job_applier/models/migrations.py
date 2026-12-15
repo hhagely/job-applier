@@ -141,6 +141,10 @@ def _ensure_searchprofile_columns() -> None:
             conn.exec_driver_sql(
                 "ALTER TABLE searchprofile ADD COLUMN markets JSON NOT NULL DEFAULT '[]'"
             )
+        if "application_info" not in cols:
+            conn.exec_driver_sql(
+                "ALTER TABLE searchprofile ADD COLUMN application_info JSON NOT NULL DEFAULT '{}'"
+            )
         conn.commit()
 
 

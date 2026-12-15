@@ -135,6 +135,24 @@ describe('errorReason', () => {
 		expect(errorReason(new Error('connect ECONNREFUSED'))).toBe('connect ECONNREFUSED');
 		expect(errorReason(null)).toBe('request failed');
 	});
+
+	it('turns a request-validation 422 into one line naming each bad field', async () => {
+		const fetchFn = vi.fn().mockResolvedValue(
+			jsonResponse(
+				{
+					detail: [
+						{ loc: ['body', 'email'], msg: 'Value error, not an email address' },
+						{ loc: ['body', 'custom_answers', 0, 'question'], msg: 'String should have at least 1 character' }
+					]
+				},
+				{ status: 422 }
+			)
+		);
+		const err = await api.listJobs(fetchFn, TEST_BASE).catch((e) => e);
+		expect(errorReason(err)).toBe(
+			'email: not an email address; custom_answers 1 question: String should have at least 1 character'
+		);
+	});
 });
 
 // The retry policy is what keeps a dropped socket from replaying a mutation, so
