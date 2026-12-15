@@ -1,6 +1,13 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { ApplyJobs, CONCURRENCY, MAX_JOBS, isWebUrl, parseJobIds } = require('./apply-jobs');
+const {
+	ApplyJobs,
+	CONCURRENCY,
+	MAX_JOBS,
+	isWebUrl,
+	parseJobIds,
+	uploadName
+} = require('./apply-jobs');
 
 test('parseJobIds keeps positive integers once, in order', () => {
 	assert.deepEqual(parseJobIds('3, 1,3,x,-2,0,1.5,7'), [3, 1, 7]);
@@ -58,4 +65,13 @@ test('reset puts a failed job back in line; snapshot copies', () => {
 	assert.equal(jobs.reset(1).state, 'queued');
 	assert.deepEqual(jobs.get(1).needsYou, []);
 	assert.equal(jobs.reset(2), null);
+});
+
+test('uploadName takes the plan name only when it is a plain .pdf file name', () => {
+	const disk = '/data/applications/profile-1/7/resume.pdf';
+	assert.equal(uploadName('Ada-Lovelace-Resume.pdf', disk), 'Ada-Lovelace-Resume.pdf');
+	assert.equal(uploadName('../../evil.pdf', disk), 'resume.pdf');
+	assert.equal(uploadName('a\\b.pdf', disk), 'resume.pdf');
+	assert.equal(uploadName('notes.exe', disk), 'resume.pdf');
+	assert.equal(uploadName(undefined, disk), 'resume.pdf');
 });

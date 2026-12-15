@@ -2,6 +2,8 @@
 // doing, and which to start next. Plain data, no Electron, so it's unit-tested
 // (apply-jobs.test.js); apply.js owns the window, the pages and the filling.
 
+const path = require('node:path');
+
 // At most this many apply pages load and fill at once. Each is a full web page,
 // and the person reviews them one at a time anyway.
 const CONCURRENCY = 3;
@@ -34,6 +36,14 @@ function isWebUrl(url) {
 	} catch {
 		return false;
 	}
+}
+
+// The name to upload a draft PDF under: the plan's file_name when it's a plain
+// file name ending in .pdf, else the file's own name. Never a path, so a copy
+// staged under it stays in its folder.
+function uploadName(fileName, filePath) {
+	const plain = typeof fileName === 'string' && /^[^/\\\0]+\.pdf$/i.test(fileName);
+	return plain ? fileName : path.basename(String(filePath));
 }
 
 function freshJob(id) {
@@ -92,4 +102,4 @@ class ApplyJobs {
 	}
 }
 
-module.exports = { ApplyJobs, CONCURRENCY, MAX_JOBS, isWebUrl, parseJobIds };
+module.exports = { ApplyJobs, CONCURRENCY, MAX_JOBS, isWebUrl, parseJobIds, uploadName };

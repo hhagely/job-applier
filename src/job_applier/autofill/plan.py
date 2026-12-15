@@ -31,6 +31,9 @@ class FillStep(BaseModel):
     # A field the ATS's question list doesn't promise; skipped quietly if the page
     # hasn't got it.
     optional: bool = False
+    # For file: the name the employer sees ("Jane-Doe-Resume.pdf"); the shell
+    # uploads a copy of ``value`` under it.
+    file_name: Optional[str] = None
 
 
 class NeedsYou(BaseModel):

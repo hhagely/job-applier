@@ -14,10 +14,11 @@
 // When the page shows the employer's confirmation, the job is marked submitted
 // and the list offers "Mark applied".
 
-const { BrowserWindow, WebContentsView, ipcMain, session, shell } = require('electron');
+const { app, BrowserWindow, WebContentsView, ipcMain, session, shell } = require('electron');
+const fs = require('node:fs/promises');
 const path = require('node:path');
 const page = require('./apply-page');
-const { ApplyJobs, isWebUrl, parseJobIds } = require('./apply-jobs');
+const { ApplyJobs, isWebUrl, parseJobIds, uploadName } = require('./apply-jobs');
 const { registerExternalLinks } = require('./links');
 
 const PARTITION = 'persist:apply';
@@ -39,6 +40,10 @@ let submitTimer = null;
 // Set by registerApplyIpc: where the backend and the app's pages are.
 let apiBase = () => null;
 let appUrl = () => null;
+
+// Draft PDFs are uploaded as renamed copies ("Jane-Doe-Resume.pdf") staged here,
+// one folder per job, removed when the job's page closes.
+const uploadsDir = (id) => path.join(app.getPath('temp'), 'job-applier-uploads', String(id ?? ''));
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -77,6 +82,7 @@ function closeView(id) {
 	views.delete(id);
 	if (win && !win.isDestroyed()) win.contentView.removeChildView(view);
 	if (!view.webContents.isDestroyed()) view.webContents.close();
+	void fs.rm(uploadsDir(id), { recursive: true, force: true }).catch(() => {});
 }
 
 // ---------------------------------------------------------------- the window
@@ -265,16 +271,22 @@ function cdp(contents) {
 	};
 }
 
-// Attach a PDF to a file input. CSS ids can hold anything, so match the id
-// attribute as a quoted string rather than building a #selector.
-async function attachFile(input, step) {
+// Attach a PDF to a file input, as a copy named the way a person names their
+// own file (the plan's file_name), not the draft's name on disk. CSS ids can
+// hold anything, so match the id attribute as a quoted string rather than
+// building a #selector.
+async function attachFile(input, step, jobId) {
 	const { root } = await input.send('DOM.getDocument', { depth: 0 });
 	const { nodeId } = await input.send('DOM.querySelector', {
 		nodeId: root.nodeId,
 		selector: `input[type="file"][id=${JSON.stringify(step.field_id)}]`
 	});
 	if (!nodeId) return 'missing';
-	await input.send('DOM.setFileInputFiles', { nodeId, files: [step.value] });
+	const dir = uploadsDir(jobId);
+	const copy = path.join(dir, uploadName(step.file_name, step.value));
+	await fs.mkdir(dir, { recursive: true });
+	await fs.copyFile(step.value, copy);
+	await input.send('DOM.setFileInputFiles', { nodeId, files: [copy] });
 	return 'done';
 }
 
@@ -298,7 +310,7 @@ async function pickOption(contents, input, step) {
 	return 'done';
 }
 
-async function runStep(contents, input, step) {
+async function runStep(contents, input, step, jobId) {
 	switch (step.kind) {
 		case 'text': {
 			const result = await evalIn(contents, page.call(page.setText, step.field_id, step.value));
@@ -306,7 +318,7 @@ async function runStep(contents, input, step) {
 			return result?.ok ? 'done' : 'failed';
 		}
 		case 'file':
-			return attachFile(input, step);
+			return attachFile(input, step, jobId);
 		case 'combobox':
 		case 'location':
 			return pickOption(contents, input, step);
@@ -335,7 +347,7 @@ async function fill(job, contents, steps) {
 			if (contents.isDestroyed() || jobs.get(job.id) !== job) return;
 			let outcome;
 			try {
-				outcome = await runStep(contents, input, step);
+				outcome = await runStep(contents, input, step, job.id);
 			} catch {
 				outcome = 'failed';
 			}

@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Optional
 
 import httpx
 
+from job_applier import drafts
 from job_applier.autofill import answers
 from job_applier.autofill.plan import FillStep, FormUnavailable, NeedsYou
 
@@ -37,7 +38,7 @@ _STANDARD = {
     "phone": "phone",
 }
 # File inputs -> draft kind.
-_FILES = {"resume": "resume", "cover_letter": "cover_letter"}
+_FILES: dict[str, drafts.DraftKind] = {"resume": "resume", "cover_letter": "cover_letter"}
 # Paste-instead-of-upload alternatives to the file inputs: the PDF covers them.
 _SKIP = {"resume_text", "cover_letter_text"}
 _TEXT_TYPES = {"input_text", "textarea"}
@@ -126,8 +127,12 @@ def _step_for(
     if not name or name in _SKIP:
         return None
     if kind == "input_file":
-        path = pdfs.get(_FILES.get(name, ""))
-        return FillStep(field_id=name, label=label, kind="file", value=path) if path else None
+        draft_kind = _FILES.get(name)
+        path = pdfs.get(draft_kind or "")
+        if not (draft_kind and path):
+            return None
+        file_name = drafts.upload_filename(draft_kind, info.first_name, info.last_name)
+        return FillStep(field_id=name, label=label, kind="file", value=path, file_name=file_name)
     if name in _STANDARD:
         value = getattr(info, _STANDARD[name])
         return FillStep(field_id=name, label=label, kind="text", value=value) if value else None
