@@ -14,7 +14,7 @@
 	import { actionErrorMessage } from '$lib/actionResult';
 	import { createTaskRunner } from '$lib/taskRunner.svelte';
 	import JobQuestionRow from '$lib/JobQuestionRow.svelte';
-	import { withAsked, withSaved } from '$lib/jobQuestions';
+	import { isListed, withAsked, withSaved } from '$lib/jobQuestions';
 
 	let {
 		jobId,
@@ -87,7 +87,15 @@
 	const ask: SubmitFunction = async (input) => {
 		askError = null;
 		const question = asking.trim();
-		if (input.action.search.includes('draftAnswer')) {
+		const drafting = input.action.search.includes('draftAnswer');
+		// Adding a listed question would save it with no answer, blanking the
+		// one it has. Drafting one is fine: that replaces it on purpose.
+		if (!drafting && isListed(current, question)) {
+			input.cancel();
+			askError = 'That question is already listed above.';
+			return;
+		}
+		if (drafting) {
 			draftingQuestion = question;
 			const after = await draftRun.enhance(input);
 			return async (opts) => {

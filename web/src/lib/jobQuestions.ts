@@ -39,6 +39,12 @@ export function withSaved(
 	return { ...list, questions: next };
 }
 
+/** Whether the list already has `question`, however it's worded. */
+export function isListed(list: JobQuestions | null, question: string): boolean {
+	const key = questionKey(question);
+	return (list?.questions ?? []).some((r) => questionKey(r.question) === key);
+}
+
 /** The list with a hand-asked `question` added at the end (as `saved` when the
  *  server returned its row), unless the list already has it, however worded. */
 export function withAsked(
@@ -47,8 +53,7 @@ export function withAsked(
 	saved?: JobQuestion
 ): JobQuestions {
 	const base = list ?? { form_read: false, reason: null, questions: [] };
-	const key = questionKey(question);
-	if (base.questions.some((r) => questionKey(r.question) === key)) return base;
+	if (isListed(base, question)) return base;
 	const row: JobQuestion = saved ?? {
 		question,
 		required: false,

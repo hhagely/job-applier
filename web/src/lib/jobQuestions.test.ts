@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { JobQuestion, JobQuestions } from '$lib/api';
-import { questionKey, withAsked, withSaved } from './jobQuestions';
+import { isListed, questionKey, withAsked, withSaved } from './jobQuestions';
 
 function q(question: string, extra: Partial<JobQuestion> = {}): JobQuestion {
 	return {
@@ -90,5 +90,14 @@ describe('withAsked', () => {
 		const after = withAsked(null, 'Favorite project?', q('Favorite project?', { answer: '' }));
 		expect(after.form_read).toBe(false);
 		expect(after.questions).toEqual([q('Favorite project?', { answer: '', on_form: false })]);
+	});
+});
+
+describe('isListed', () => {
+	it('matches a listed question however it is worded', () => {
+		const l = list(q('Why do you want to work here?'));
+		expect(isListed(l, 'WHY DO YOU WANT TO WORK HERE')).toBe(true);
+		expect(isListed(l, 'Why here?')).toBe(false);
+		expect(isListed(null, 'Why here?')).toBe(false);
 	});
 });
