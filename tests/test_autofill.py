@@ -1,0 +1,269 @@
+"""Fill plans (``autofill``): the answer matching, the Greenhouse plan built from a
+recorded question payload, and ``GET /api/jobs/{id}/fill-plan``. No network: the
+Greenhouse API is a recorded fixture behind ``httpx.MockTransport``."""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy.pool import StaticPool
+from sqlmodel import Session, SQLModel, create_engine
+
+from job_applier import autofill, drafts
+from job_applier.api.app import app
+from job_applier.api.schemas import ApplicationInfo, CustomAnswer
+from job_applier.autofill import answers, greenhouse
+from job_applier.models.db import FilterStatus, JobPosting, SearchProfile, get_session
+
+FIXTURE = json.loads(
+    (Path(__file__).parent / "fixtures" / "greenhouse_job_questions.json").read_text()
+)
+
+INFO = ApplicationInfo(
+    first_name="Ada",
+    last_name="Lovelace",
+    email="ada@example.com",
+    phone="314-555-0123",
+    city="St Louis",
+    state="Missouri",
+    country="United States",
+    linkedin_url="https://linkedin.com/in/ada",
+    us_work_authorized=True,
+    needs_sponsorship=False,
+    custom_answers=[CustomAnswer(question="Notice period?", answer="2 weeks")],
+)
+PDFS = {"resume": "/drafts/1/resume.pdf", "cover_letter": "/drafts/1/cover_letter.pdf"}
+
+
+# ---------------------------------------------------------------------------
+# Answer matching
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "label,expected",
+    [
+        ("LinkedIn Profile*", "https://linkedin.com/in/ada"),
+        ("GitHub URL", None),  # not saved
+        ("Website or portfolio", None),
+        ("Why do you want to work here?", None),
+    ],
+)
+def test_url_for(label, expected):
+    assert answers.url_for(label, INFO) == expected
+
+
+@pytest.mark.parametrize(
+    "label,expected",
+    [
+        ("Will you now, or in the future, require sponsorship for employment visa status?", False),
+        ("Are you able to work in the US without sponsorship?", True),
+        ("Are you legally authorized to work in the United States?", True),
+        ("Are you authorized to work in the UK?", None),  # another country: left for you
+        ("Are you eligible to work in Canada without sponsorship?", None),
+        ("Do you have a driver's license?", None),
+    ],
+)
+def test_yes_no_for(label, expected):
+    assert answers.yes_no_for(label, INFO) == expected
+
+
+def test_yes_no_is_left_alone_when_unset():
+    unset = INFO.model_copy(update={"needs_sponsorship": None, "us_work_authorized": None})
+    assert answers.yes_no_for("Do you require sponsorship?", unset) is None
+    assert answers.yes_no_for("Are you authorized to work in the US?", unset) is None
+
+
+def test_custom_answer_needs_the_same_wording():
+    assert answers.custom_answer_for("Notice Period", INFO) == "2 weeks"
+    assert answers.custom_answer_for("What is your notice period?", INFO) is None
+
+
+@pytest.mark.parametrize(
+    "options,wanted,expected",
+    [
+        (["Yes", "No"], True, "Yes"),
+        (["Yes, I will", "No, I won't"], False, "No, I won't"),
+        (["Nope", "Not sure"], False, None),
+        (["2 weeks", "1 month"], "2 Weeks", "2 weeks"),
+        (["Immediately"], "2 weeks", None),
+    ],
+)
+def test_pick_option(options, wanted, expected):
+    assert answers.pick_option(options, wanted) == expected
+
+
+# ---------------------------------------------------------------------------
+# Greenhouse plan
+# ---------------------------------------------------------------------------
+
+
+def test_greenhouse_plan_from_a_real_question_list():
+    steps, needs_you = greenhouse.build_steps(FIXTURE, INFO, PDFS)
+    by_id = {s.field_id: s for s in steps}
+    assert {k: by_id[k].value for k in ("first_name", "last_name", "email", "phone")} == {
+        "first_name": "Ada",
+        "last_name": "Lovelace",
+        "email": "ada@example.com",
+        "phone": "314-555-0123",
+    }
+    assert by_id["resume"].kind == "file" and by_id["resume"].value == PDFS["resume"]
+    sponsor = by_id["question_8851857006"]
+    assert (sponsor.kind, sponsor.value, sponsor.match) == ("combobox", "No", ["No"])
+    assert by_id["question_8851858006"].value == "https://linkedin.com/in/ada"
+    loc = by_id["candidate-location"]
+    assert (loc.kind, loc.value, loc.match) == ("location", "St Louis", ["St Louis", "Missouri"])
+    assert by_id["country"].optional is True
+    # Only the empty, optional preferred name is left over.
+    assert [(n.label, n.required) for n in needs_you] == [("Preferred First Name", False)]
+
+
+def test_greenhouse_plan_leaves_the_resume_to_you_without_a_draft():
+    steps, needs_you = greenhouse.build_steps(FIXTURE, INFO, {})
+    assert "resume" not in {s.field_id for s in steps}
+    assert ("Resume/CV", True) in [(n.label, n.required) for n in needs_you]
+
+
+def test_greenhouse_plan_leaves_unanswered_questions_to_you():
+    bare = ApplicationInfo(first_name="Ada")
+    steps, needs_you = greenhouse.build_steps(FIXTURE, bare, PDFS)
+    assert {s.field_id for s in steps} == {"first_name", "resume"}
+    labels = {n.label for n in needs_you}
+    assert {"Email", "Phone", "Location", "LinkedIn Profile"} <= labels
+
+
+def test_greenhouse_plan_never_fills_voluntary_questions():
+    payload = {**FIXTURE, "demographic_questions": {"questions": [{"label": "Gender"}]}}
+    steps, needs_you = greenhouse.build_steps(payload, INFO, PDFS)
+    assert "Gender" not in {s.label for s in steps}
+    assert ("Voluntary self-identification questions", False) in [
+        (n.label, n.required) for n in needs_you
+    ]
+
+
+@pytest.mark.parametrize("bad", ["acme", "acme:", ":123", "acme:12x"])
+def test_split_source_id_refuses(bad):
+    with pytest.raises(ValueError):
+        greenhouse.split_source_id(bad)
+
+
+# ---------------------------------------------------------------------------
+# build_fill_plan
+# ---------------------------------------------------------------------------
+
+
+def _job(**kw) -> JobPosting:
+    base = dict(
+        id=7,
+        source="greenhouse",
+        source_id="solutions:4733461006",
+        url="https://solutions.example/careers/1",
+        title="Engineer",
+        description="",
+        remote=True,
+        ingested_at=datetime.now(timezone.utc),
+        dedupe_hash="h7",
+        filter_status=FilterStatus.passed,
+    )
+    base.update(kw)
+    return JobPosting(**base)
+
+
+def _client(status: int = 200, body: object = FIXTURE) -> httpx.Client:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.params["questions"] == "true"
+        return httpx.Response(status, json=body)
+
+    return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+def test_plan_for_a_greenhouse_job_uses_the_hosted_apply_page():
+    plan = autofill.build_fill_plan(_job(), INFO, profile_id=1, client=_client())
+    assert plan.supported
+    assert plan.apply_url == "https://job-boards.greenhouse.io/solutions/jobs/4733461006"
+    assert plan.has_draft is False  # no PDFs on disk for job 7
+
+
+def test_plan_for_a_closed_posting():
+    plan = autofill.build_fill_plan(_job(), INFO, profile_id=1, client=_client(404, {}))
+    assert not plan.supported
+    assert "no longer open" in plan.reason
+    assert plan.apply_url == "https://solutions.example/careers/1"
+
+
+def test_plan_for_an_unsupported_site_names_it():
+    plan = autofill.build_fill_plan(_job(source="workday"), INFO, profile_id=1)
+    assert not plan.supported
+    assert plan.reason == "Filling in applications on Workday isn't supported yet."
+
+
+def test_plan_raises_on_a_transient_failure():
+    with pytest.raises(httpx.HTTPError):
+        autofill.build_fill_plan(_job(), INFO, profile_id=1, client=_client(503, {}))
+
+
+def test_plan_attaches_existing_draft_pdfs():
+    pdf = drafts.pdf_path(7, "resume", profile_id=1)
+    pdf.parent.mkdir(parents=True, exist_ok=True)
+    pdf.write_bytes(b"%PDF-1.4")
+    try:
+        plan = autofill.build_fill_plan(_job(), INFO, profile_id=1, client=_client())
+        assert plan.has_draft
+        resume = next(s for s in plan.steps if s.field_id == "resume")
+        assert resume.value == str(pdf.resolve())
+        # No cover-letter PDF, and this form doesn't ask for one either.
+        assert "cover_letter" not in {s.field_id for s in plan.steps}
+    finally:
+        pdf.unlink()
+
+
+# ---------------------------------------------------------------------------
+# HTTP API
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def client(monkeypatch):
+    engine = create_engine(
+        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
+    )
+    SQLModel.metadata.create_all(engine)
+    with Session(engine) as s:
+        s.add(SearchProfile(name="Default", is_active=True, application_info=INFO.model_dump()))
+        s.add(_job())
+        s.commit()
+
+    def _session_dep():
+        with Session(engine) as s:
+            yield s
+
+    app.dependency_overrides[get_session] = _session_dep
+    with TestClient(app) as c:
+        yield c
+    app.dependency_overrides.clear()
+
+
+def test_api_returns_the_plan_from_the_saved_details(client, monkeypatch):
+    monkeypatch.setattr(greenhouse, "fetch_questions", lambda source_id, client=None: FIXTURE)
+    body = client.get("/api/jobs/7/fill-plan").json()
+    assert body["supported"] is True
+    assert {s["field_id"]: s["value"] for s in body["steps"]}["email"] == "ada@example.com"
+
+
+def test_api_502s_when_the_site_is_unreachable(client, monkeypatch):
+    def down(source_id, client=None):
+        raise httpx.ConnectError("no route")
+
+    monkeypatch.setattr(greenhouse, "fetch_questions", down)
+    r = client.get("/api/jobs/7/fill-plan")
+    assert r.status_code == 502
+    assert "Try again" in r.json()["detail"]
+
+
+def test_api_404s_an_unknown_job(client):
+    assert client.get("/api/jobs/999/fill-plan").status_code == 404
