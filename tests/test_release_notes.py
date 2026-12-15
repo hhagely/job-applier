@@ -81,3 +81,24 @@ def test_repo_changelog_has_finished_notes_for_the_current_version():
 
     text = (_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
     assert release.notes_problem(text, __version__) is None
+
+
+def test_notes_are_printed_as_utf8_whatever_the_locale(tmp_path):
+    import subprocess
+
+    changelog = tmp_path / "CHANGELOG.md"
+    changelog.write_text("## v1.0.0\n\n- Arrows → and “quotes”\n", encoding="utf-8")
+    script = (
+        "import sys, runpy; sys.argv = ['release.py', 'notes', '1.0.0'];"
+        f"sys.path.insert(0, {str(_SCRIPTS)!r});"
+        "import release, pathlib;"
+        f"release._CHANGELOG = pathlib.Path({str(changelog)!r});"
+        "raise SystemExit(release.main(sys.argv))"
+    )
+    out = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        env={"PYTHONIOENCODING": "cp1252", "PATH": ""},
+        check=True,
+    ).stdout
+    assert out.decode("utf-8").strip() == "- Arrows → and “quotes”"

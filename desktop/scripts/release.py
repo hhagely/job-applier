@@ -440,6 +440,9 @@ def print_notes(argv: list[str]) -> int:
     problem = notes_problem(text, version)
     if problem:
         _die(problem)
+    # release.yml redirects this to a file on every OS. Windows would write it in
+    # the locale code page (or fail on a character it lacks), and gh reads UTF-8.
+    sys.stdout.reconfigure(encoding="utf-8")
     print(changelog_section(text, version))
     return 0
 
