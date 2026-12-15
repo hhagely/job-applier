@@ -46,6 +46,54 @@ export interface DesktopUpdater {
 	install: () => void;
 }
 
+/** What one job in the Applications window is doing (desktop/apply-jobs.js). */
+export type ApplyJobState =
+	| 'queued'
+	| 'loading'
+	| 'filling'
+	| 'ready'
+	| 'unsupported'
+	| 'failed'
+	| 'submitted';
+
+export interface ApplyJob {
+	id: number;
+	state: ApplyJobState;
+	/** Why it failed, or why the page can't be filled. */
+	message: string | null;
+	/** The page that was opened. */
+	url: string | null;
+	/** Whether the job's tailored PDFs exist to attach; null until the plan loads. */
+	hasDraft: boolean | null;
+	/** Fields the app entered. */
+	filled: number;
+	/** Questions left for the person. */
+	needsYou: { label: string; required: boolean }[];
+}
+
+export interface ApplySnapshot {
+	selectedId: number | null;
+	jobs: ApplyJob[];
+}
+
+/** The Applications window (desktop/apply.js). */
+export interface DesktopApply {
+	/** Add jobs to the window, opening it if needed. Every job in the window fills
+	 * from `profileId`'s details; while it holds another profile's jobs it refuses. */
+	open: (
+		jobIds: number[],
+		profileId: number | null
+	) => Promise<{ added: number } | { refused: 'other-profile' }>;
+	/** The job list's state; null outside the Applications window. */
+	getState: () => Promise<ApplySnapshot | null>;
+	/** Subscribe to state changes; returns an unsubscribe fn. */
+	onEvent: (cb: (s: ApplySnapshot) => void) => () => void;
+	select: (jobId: number) => void;
+	retry: (jobId: number) => void;
+	/** Close a job's page and drop it from the list. */
+	remove: (jobId: number) => void;
+}
+
 export interface DesktopBridge {
 	isElectron?: boolean;
 	version?: string;
@@ -56,6 +104,7 @@ export interface DesktopBridge {
 		close: () => void;
 	};
 	updater?: DesktopUpdater;
+	apply?: DesktopApply;
 	/** Native pickers for Settings -> Backups; resolve to a path, or null if cancelled. */
 	backup?: {
 		pickFolder: (defaultPath?: string) => Promise<string | null>;

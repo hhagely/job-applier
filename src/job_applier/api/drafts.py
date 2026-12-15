@@ -15,6 +15,7 @@ from sqlmodel import Session
 from job_applier import drafts, pdf, profiles
 from job_applier.ai import model_choice, runs
 from job_applier.ai import tasks as ai_tasks
+from job_applier.api.application_info import active_application_info
 from job_applier.api.deps import require_ai_ready, require_job
 from job_applier.api.schemas import DraftIn, DraftOut, StartTaskOut
 from job_applier.models.db import JobPosting, get_session
@@ -152,6 +153,13 @@ def draft_print_html(
     return HTMLResponse(drafts.render_print_html(md, kind))  # type: ignore[arg-type]
 
 
+def _download_name(session: Session, kind: drafts.DraftKind) -> str:
+    """The same name the draft is attached under (``drafts.upload_filename``), so a
+    file downloaded to upload by hand doesn't carry the job id."""
+    info = active_application_info(session)
+    return drafts.upload_filename(kind, info.first_name, info.last_name)
+
+
 @router.get("/api/jobs/{job_id}/draft/resume.pdf")
 def download_draft_resume(
     job: JobPosting = Depends(require_job), session: Session = Depends(get_session)
@@ -159,7 +167,7 @@ def download_draft_resume(
     path = drafts.pdf_path(job.id, "resume", profile_id=profiles.ensure_profile_id(session))
     if not path.exists():
         raise HTTPException(404, "tailored resume PDF not found — run /draft first")
-    return FileResponse(path, media_type="application/pdf", filename=f"resume-{job.id}.pdf")
+    return FileResponse(path, media_type="application/pdf", filename=_download_name(session, "resume"))
 
 
 @router.get("/api/jobs/{job_id}/draft/cover-letter.pdf")
@@ -170,7 +178,7 @@ def download_draft_cover_letter(
     if not path.exists():
         raise HTTPException(404, "cover letter PDF not found — run /draft first")
     return FileResponse(
-        path, media_type="application/pdf", filename=f"cover-letter-{job.id}.pdf"
+        path, media_type="application/pdf", filename=_download_name(session, "cover_letter")
     )
 
 

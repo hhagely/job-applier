@@ -347,5 +347,27 @@ def read_markdown(job_id: int, kind: DraftKind, *, profile_id: int) -> str | Non
     return md_path.read_text(encoding="utf-8") if md_path.exists() else None
 
 
+# What each kind is called in an outgoing file name.
+_UPLOAD_WORDS: dict[DraftKind, str] = {"resume": "Resume", "cover_letter": "Cover-Letter"}
+
+
+def upload_filename(
+    kind: DraftKind, first_name: str | None = None, last_name: str | None = None
+) -> str:
+    """The name a draft PDF goes out under, attached to an application or
+    downloaded: "Jane-Doe-Resume.pdf", or "Resume.pdf" with no name saved. The
+    files on disk keep their own names; this is only what an employer sees, so it
+    carries no job id, date, or tool name, just what a person calls their own file.
+    Each word keeps only its letters and digits ("O'Brien" -> "OBrien"), so the
+    name is safe as a path and in a Content-Disposition header."""
+    words = []
+    for part in (first_name, last_name):
+        for word in (part or "").split():
+            cleaned = "".join(ch for ch in word if ch.isalnum())
+            if cleaned:
+                words.append(cleaned)
+    return "-".join([*words, _UPLOAD_WORDS[kind]]) + ".pdf"
+
+
 def pdf_path(job_id: int, kind: DraftKind, *, profile_id: int) -> Path:
     return draft_dir(job_id, profile_id=profile_id) / _FILES[kind][1]

@@ -2,6 +2,7 @@
 	import '../app.css';
 	import { onMount } from 'svelte';
 	import { goto, invalidateAll } from '$app/navigation';
+	import { page } from '$app/state';
 	import { taskStream } from '$lib/taskStream.svelte';
 	import { toast } from '$lib/toast.svelte';
 	import Titlebar from '$lib/shell/Titlebar.svelte';
@@ -21,6 +22,10 @@
 	let { children, data }: { children: import('svelte').Snippet; data: LayoutData } = $props();
 
 	let apiBaseScript = $derived(`window.__API_BASE__=${JSON.stringify(data.apiBase)};`);
+
+	// The Applications window (/apply) is its own window, beside the main one: no
+	// sidebar, titlebar or status bar, just the page.
+	let bare = $derived(page.url.pathname === '/apply');
 
 	let paletteOpen = $state(false);
 	let helpOpen = $state(false);
@@ -104,43 +109,48 @@
 	{@html `<script>${apiBaseScript}</script>`}
 </svelte:head>
 
-<svelte:window onkeydown={onKeydown} />
+<svelte:window onkeydown={bare ? undefined : onKeydown} />
 
-<Titlebar onOpenPalette={() => (paletteOpen = true)} onOpenHelp={() => (helpOpen = true)} />
+{#if bare}
+	{@render children()}
+	<Toaster />
+{:else}
+	<Titlebar onOpenPalette={() => (paletteOpen = true)} onOpenHelp={() => (helpOpen = true)} />
 
-<UpdatePopover />
+	<UpdatePopover />
 
-<div class="shell">
-	<Sidebar counts={data.counts ?? {}} profile={data.profile ?? null} profiles={data.profiles ?? []} />
-	<main class="main">
-		<!-- Switching profiles swaps whose statuses, notes, and drafts the page
-		     shows. Pages seed form state from their data once (e.g. the status
-		     card), so remount the page rather than let one person's form linger
-		     over the other's data. -->
-		{#key activeProfile(data.profiles)?.id}
-			{@render children()}
-		{/key}
-	</main>
-</div>
+	<div class="shell">
+		<Sidebar counts={data.counts ?? {}} profile={data.profile ?? null} profiles={data.profiles ?? []} />
+		<main class="main">
+			<!-- Switching profiles swaps whose statuses, notes, and drafts the page
+			     shows. Pages seed form state from their data once (e.g. the status
+			     card), so remount the page rather than let one person's form linger
+			     over the other's data. -->
+			{#key activeProfile(data.profiles)?.id}
+				{@render children()}
+			{/key}
+		</main>
+	</div>
 
-<StatusBar
-	jobs={data.counts?.jobs ?? null}
-	unreviewed={data.counts?.queue ?? null}
-	followupsDue={data.counts?.followups ?? null}
-	aiProvider={data.aiProvider}
-	onOpenPalette={() => (paletteOpen = true)}
-	onOpenHelp={() => (helpOpen = true)}
-/>
+	<StatusBar
+		jobs={data.counts?.jobs ?? null}
+		unreviewed={data.counts?.queue ?? null}
+		followupsDue={data.counts?.followups ?? null}
+		aiProvider={data.aiProvider}
+		onOpenPalette={() => (paletteOpen = true)}
+		onOpenHelp={() => (helpOpen = true)}
+	/>
 
-<CommandPalette
-	open={paletteOpen}
-	onClose={() => (paletteOpen = false)}
-	onShowHelp={() => {
-		paletteOpen = false;
-		helpOpen = true;
-	}}
-/>
+	<CommandPalette
+		open={paletteOpen}
+		onClose={() => (paletteOpen = false)}
+		onShowHelp={() => {
+			paletteOpen = false;
+			helpOpen = true;
+		}}
+	/>
 
-<HelpSheet open={helpOpen} onClose={() => (helpOpen = false)} {mod} />
+	<HelpSheet open={helpOpen} onClose={() => (helpOpen = false)} {mod} />
 
-<Toaster />
+	<Toaster />
+{/if}

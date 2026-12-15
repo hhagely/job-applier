@@ -40,10 +40,16 @@ def read_stored(stored: object) -> ApplicationInfo:
     return ApplicationInfo()
 
 
-@router.get("/api/application-info", response_model=ApplicationInfo)
-def get_application_info(session: Session = Depends(get_session)) -> ApplicationInfo:
+def active_application_info(session: Session) -> ApplicationInfo:
+    """The session's profile's details (``profiles.active_profile``, so a session
+    pinned to a profile reads that one); empty when no profile exists yet."""
     p = profiles.active_profile(session)
     return read_stored(p.application_info if p is not None else {})
+
+
+@router.get("/api/application-info", response_model=ApplicationInfo)
+def get_application_info(session: Session = Depends(get_session)) -> ApplicationInfo:
+    return active_application_info(session)
 
 
 @router.put("/api/application-info", response_model=ApplicationInfo)

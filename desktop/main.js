@@ -10,6 +10,7 @@
 
 const { app, BrowserWindow, dialog } = require('electron');
 const path = require('node:path');
+const { registerApplyIpc } = require('./apply');
 const { startBackend, stopBackend } = require('./backend');
 const { registerBackupIpc, registerWindowIpc } = require('./ipc');
 const { registerExternalLinks } = require('./links');
@@ -29,6 +30,9 @@ let mainWindow = null;
 // up. Null until then, which is how revealWindow() (behind the macOS Dock
 // `activate` and the `second-instance` handlers) knows a window can't be made yet.
 let appUrl = null;
+// The backend's base URL, once boot() has it (the Applications window fetches
+// fill plans from it).
+let apiBase = null;
 // Hot-reload dev mode (`make electron-dev`): an external orchestrator already
 // runs the backend (uvicorn --reload) and the Vite dev server, passing their
 // locations in via env. Electron then points the window at Vite for renderer
@@ -58,7 +62,6 @@ async function loadWithRetry(win, url, { attempts = 40, delayMs = 250 } = {}) {
 }
 
 async function boot() {
-	let apiBase;
 	if (externalApiBase) {
 		apiBase = externalApiBase;
 	} else {
@@ -172,6 +175,7 @@ if (!externalApiBase && !app.requestSingleInstanceLock()) {
 	registerWindowIpc();
 	registerBackupIpc();
 	registerUpdaterIpc(() => mainWindow);
+	registerApplyIpc({ apiBase: () => apiBase, appUrl: () => appUrl });
 	// Guard the whole boot chain: a rejection here (failed dev-server load, web
 	// handler import, etc.) must not surface as an uncaught exception, or the
 	// electronmon dev hook latches "errored" and stops auto-relaunching after a
