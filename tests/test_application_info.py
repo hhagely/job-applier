@@ -59,6 +59,11 @@ def test_body_links_and_a_skills_line_are_not_the_persons():
     assert "github_url" not in found
 
 
+def test_a_repo_link_in_the_header_is_not_the_github_profile():
+    found = applicant.from_resume_text("Ada Lovelace\ngithub.com/ada/portfolio | ada@example.com\n")
+    assert "github_url" not in found
+
+
 def test_a_non_us_city_line_is_not_read_as_a_location():
     found = applicant.from_resume_text("Jo Bloggs\nLondon, England  jo@example.com\n")
     assert "state" not in found and "city" not in found
@@ -209,3 +214,17 @@ def test_from_resume_suggests_without_saving(client):
     assert body["email"] == "herb.hagely@example.com"
     assert body["state"] == "Missouri"
     assert c.get("/api/application-info").json()["email"] is None
+
+
+def test_details_belong_to_the_active_profile(client):
+    c, _ = client
+    c.put("/api/application-info", json={"email": "a@example.com"})
+    a_id = c.get("/api/search-profile").json()["id"]
+    b_id = c.post("/api/search-profiles", json={"name": "B"}).json()["id"]
+
+    c.post(f"/api/search-profiles/{b_id}/activate")
+    assert c.get("/api/application-info").json()["email"] is None
+    c.put("/api/application-info", json={"email": "b@example.com"})
+
+    c.post(f"/api/search-profiles/{a_id}/activate")
+    assert c.get("/api/application-info").json()["email"] == "a@example.com"

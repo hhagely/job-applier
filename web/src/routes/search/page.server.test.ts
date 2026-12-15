@@ -14,7 +14,14 @@ const { api } = vi.hoisted(() => ({
 		clearRecommendations: vi.fn(),
 		startSuggestRoles: vi.fn(),
 		setApplicationInfo: vi.fn(),
-		getApplicationInfoFromResume: vi.fn()
+		getApplicationInfoFromResume: vi.fn(),
+		getApplicationInfo: vi.fn(),
+		listSearchProfiles: vi.fn(),
+		listResumes: vi.fn(),
+		listBlacklist: vi.fn(),
+		getCompanyCoverage: vi.fn(),
+		listWatchedCompanies: vi.fn(),
+		listCountries: vi.fn()
 	}
 }));
 vi.mock('$lib/api', async (importOriginal) => ({
@@ -24,7 +31,7 @@ vi.mock('$lib/api', async (importOriginal) => ({
 
 import { ApiError } from '$lib/api';
 import { emptyApplicationInfo } from '$lib/applicationInfo';
-import { actions } from './+page.server';
+import { actions, load } from './+page.server';
 
 type Failure = { status: number; data: { profileError?: string; error?: string } };
 
@@ -275,5 +282,25 @@ describe('application details actions', () => {
 		};
 		expect(r.status).toBe(404);
 		expect(r.data.detailsDraft.phone).toBe('314 555 0123');
+	});
+});
+
+describe('load', () => {
+	it("gives null details, not empty ones, when they can't be read", async () => {
+		api.getSearchProfile.mockResolvedValue({ id: 1 });
+		api.listSearchProfiles.mockResolvedValue([]);
+		api.listResumes.mockResolvedValue([{ id: 1, is_active: true }]);
+		api.listBlacklist.mockResolvedValue([]);
+		api.getCompanyCoverage.mockResolvedValue({});
+		api.listWatchedCompanies.mockResolvedValue([]);
+		api.listCountries.mockResolvedValue([]);
+		api.getApplicationInfo.mockRejectedValue(new ApiError('down', 503, 'busy'));
+		const result = (await (load as (e: unknown) => Promise<unknown>)({ fetch: vi.fn() })) as {
+			applicationInfo: unknown;
+			hasResume: boolean;
+		};
+		// Null makes the tab say it couldn't load; an empty set would be saved over the real one.
+		expect(result.applicationInfo).toBeNull();
+		expect(result.hasResume).toBe(true);
 	});
 });
