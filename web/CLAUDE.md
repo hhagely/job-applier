@@ -10,7 +10,7 @@ The user is learning SvelteKit on this project — prefer idiomatic SvelteKit pa
 
 ## Shell + layout
 
-The desktop shell (titlebar + sidebar + status bar + Cmd/Ctrl-K command palette + `?` shortcuts + keyboard nav) lives in [src/lib/shell/](src/lib/shell/) and is composed by [src/routes/+layout.svelte](src/routes/+layout.svelte); the sidebar count badges come from [src/routes/+layout.server.ts](src/routes/+layout.server.ts).
+The desktop shell (titlebar + sidebar + status bar + Cmd/Ctrl-K command palette + `?` shortcuts + keyboard nav) lives in [src/lib/shell/](src/lib/shell/) and is composed by [src/routes/+layout.svelte](src/routes/+layout.svelte); the sidebar count badges come from [src/routes/+layout.server.ts](src/routes/+layout.server.ts). `/apply` is the exception: it's the job list of the desktop Applications window ([../desktop/apply.js](../desktop/apply.js)), so the layout renders it bare, with no shell. Its loader only names the jobs; their live fill state comes from `desktop().apply` (read after mount), and Mark applied is the shared `setStatus` action.
 
 The palette mixes two result kinds in one keyboard list: the static commands (filtered locally) and ingested postings matched by title or company, fetched from `GET /api/search` — one of the few browser-side `fetch`es in the app, because a typeahead can't go through a form action. It's debounced and guarded by a sequence number rather than `AbortController`, since `api.ts` retries failed GETs and would treat an abort as one. That endpoint is deliberately wider than the queue (archived + manual-review postings are findable), so a result row shows its score band and an `ARCHIVED` chip for context.
 
