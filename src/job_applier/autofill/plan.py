@@ -17,7 +17,9 @@ from pydantic import BaseModel, Field
 # location: a place-search dropdown; same as combobox, but the options load from a
 #   geocoder after typing, so the filler waits for them.
 # file: an <input type=file>; ``value`` is an absolute path to a draft PDF.
-StepKind = Literal["text", "combobox", "location", "file"]
+# choice: one of a question's visible options (a yes/no button, a radio
+#   button's label); click the one whose text is ``value``.
+StepKind = Literal["text", "combobox", "location", "file", "choice"]
 
 
 class FillStep(BaseModel):

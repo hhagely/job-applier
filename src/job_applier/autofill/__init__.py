@@ -5,19 +5,22 @@ draft PDFs into a ``FillPlan`` the desktop shell types into the employer's apply
 page. The app never submits a form: the person reviews each page and clicks
 Submit. Plan: plans/autofill/PLAN.md.
 
-Supported today: Greenhouse. Other sources get ``supported: False`` and their
-posting URL, for the person to open and fill by hand.
+Supported today: Greenhouse and Ashby, one module each with the same
+``apply_url`` / ``fetch_questions`` / ``build_steps`` functions. Other sources get
+``supported: False`` and their posting URL, for the person to open and fill by
+hand.
 """
 
 from __future__ import annotations
 
+from types import ModuleType
 from typing import TYPE_CHECKING, Optional
 
 import httpx
 from pydantic import BaseModel, Field
 
 from job_applier import drafts
-from job_applier.autofill import greenhouse
+from job_applier.autofill import ashby, greenhouse
 from job_applier.autofill.plan import FillPlan, FillStep, FormUnavailable, NeedsYou
 
 if TYPE_CHECKING:
@@ -34,9 +37,12 @@ __all__ = [
     "written_questions",
 ]
 
+# The form module for each source whose apply page can be filled.
+_FORMS: dict[str, ModuleType] = {"greenhouse": greenhouse, "ashby": ashby}
 _SOURCE_NAMES = {
-    "lever": "Lever",
+    "greenhouse": "Greenhouse",
     "ashby": "Ashby",
+    "lever": "Lever",
     "workday": "Workday",
     "smartrecruiters": "SmartRecruiters",
     "workable": "Workable",
@@ -57,22 +63,26 @@ class _Unsupported(Exception):
     """Nothing to fill on this job's page; ``str(e)`` says why."""
 
 
-def _form_payload(job: JobPosting, client: Optional[httpx.Client]) -> tuple[str, dict]:
-    """The apply-page URL and question payload for a job whose form can be
-    filled. Raises ``_Unsupported`` (with the reason) when it can't, and
+def _form_payload(
+    job: JobPosting, client: Optional[httpx.Client]
+) -> tuple[str, dict, ModuleType]:
+    """The apply-page URL, question payload and form module for a job whose form
+    can be filled. Raises ``_Unsupported`` (with the reason) when it can't, and
     ``httpx.HTTPError`` when the ATS can't be reached."""
-    if job.source != "greenhouse":
+    form = _FORMS.get(job.source)
+    if form is None:
         site = _SOURCE_NAMES.get(job.source, "this site")
         raise _Unsupported(f"Filling in applications on {site} isn't supported yet.")
     try:
-        url = greenhouse.apply_url(job.source_id)
+        url = form.apply_url(job.source_id)
     except ValueError:
-        raise _Unsupported("This posting's Greenhouse id is unreadable.") from None
+        name = _SOURCE_NAMES[job.source]
+        raise _Unsupported(f"This posting's {name} id is unreadable.") from None
     try:
-        payload = greenhouse.fetch_questions(job.source_id, client=client)
+        payload = form.fetch_questions(job.source_id, client=client)
     except FormUnavailable as e:
         raise _Unsupported(str(e)) from None
-    return url, payload
+    return url, payload, form
 
 
 def build_fill_plan(
@@ -91,10 +101,10 @@ def build_fill_plan(
     pdfs = draft_pdfs(job.id, profile_id)
     base = {"job_id": job.id, "has_draft": bool(pdfs)}
     try:
-        url, payload = _form_payload(job, client)
+        url, payload, form = _form_payload(job, client)
     except _Unsupported as e:
         return FillPlan(**base, supported=False, reason=str(e), apply_url=job.url)
-    steps, needs_you = greenhouse.build_steps(payload, info, pdfs, job_answers)
+    steps, needs_you = form.build_steps(payload, info, pdfs, job_answers)
     return FillPlan(**base, supported=True, apply_url=url, steps=steps, needs_you=needs_you)
 
 
@@ -116,9 +126,9 @@ def written_questions(
     than vanishing once saved. Raises ``httpx.HTTPError`` when the ATS can't be
     reached."""
     try:
-        _url, payload = _form_payload(job, client)
+        _url, payload, form = _form_payload(job, client)
     except _Unsupported as e:
         return WrittenQuestions(supported=False, reason=str(e))
     details_only = info.model_copy(update={"custom_answers": []})
-    _steps, needs_you = greenhouse.build_steps(payload, details_only, {})
+    _steps, needs_you = form.build_steps(payload, details_only, {})
     return WrittenQuestions(supported=True, questions=[q for q in needs_you if q.field_id])

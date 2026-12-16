@@ -1,7 +1,7 @@
 """Answers to a job's written application questions (``job_answers``).
 
 ``GET /api/jobs/{id}/questions`` lists the questions worth answering: the
-typed-answer questions on the job's form (Greenhouse today) that the application
+typed-answer questions on the job's form (Greenhouse and Ashby today) that the application
 details leave open, plus any question the person asked about by hand, each with
 the answer saved for the job. ``POST .../ai/answer`` drafts one in the
 background; ``PUT``/``DELETE .../answers`` save or drop the person's own text and

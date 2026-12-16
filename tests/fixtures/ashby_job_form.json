@@ -1,0 +1,258 @@
+{
+ "data": {
+  "jobPosting": {
+   "applicationForm": {
+    "sections": [
+     {
+      "fieldEntries": [
+       {
+        "field": {
+         "id": "38a77720-15fa-4e3f-ad33-fec5228fd3b0",
+         "path": "_systemfield_name",
+         "humanReadablePath": "Name",
+         "title": "Legal Name",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "String",
+         "__autoSerializationID": "StringField"
+        },
+        "isRequired": true,
+        "isHidden": null
+       },
+       {
+        "field": {
+         "id": "3e263bf6-061a-45c2-99f4-4003cf53059e",
+         "path": "3e263bf6-061a-45c2-99f4-4003cf53059e",
+         "humanReadablePath": "",
+         "title": "Preferred Name",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "String",
+         "__autoSerializationID": "StringField"
+        },
+        "isRequired": true,
+        "isHidden": null
+       },
+       {
+        "field": {
+         "id": "9d60ab8e-ab7b-4057-828b-272b23017f3c",
+         "path": "_systemfield_email",
+         "humanReadablePath": "Email",
+         "title": "Email",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "Email",
+         "__autoSerializationID": "EmailField"
+        },
+        "isRequired": true,
+        "isHidden": null
+       },
+       {
+        "field": {
+         "id": "7d85852e-8d5e-40b5-81fd-f60d27d57c26",
+         "path": "7d85852e-8d5e-40b5-81fd-f60d27d57c26",
+         "humanReadablePath": "",
+         "title": "Phone",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "Phone",
+         "__autoSerializationID": "PhoneField"
+        },
+        "isRequired": true,
+        "isHidden": null
+       },
+       {
+        "field": {
+         "id": "61c225f5-20c1-447f-adf4-c847e6ec7031",
+         "path": "_systemfield_location",
+         "humanReadablePath": "Location",
+         "title": "Location",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "Location",
+         "locationTypes": [
+          "Country",
+          "Region",
+          "City"
+         ],
+         "__autoSerializationID": "LocationField"
+        },
+        "isRequired": true,
+        "isHidden": null
+       },
+       {
+        "field": {
+         "id": "dda87fb6-12e9-4a22-a8d4-54c3c0e9b0bc",
+         "path": "_systemfield_resume",
+         "humanReadablePath": "Resume",
+         "title": "Resume",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "File",
+         "__autoSerializationID": "FileField"
+        },
+        "isRequired": true,
+        "isHidden": null
+       },
+       {
+        "field": {
+         "id": "9af94f4b-b43b-429f-9b97-6b85f2429f90",
+         "path": "9af94f4b-b43b-429f-9b97-6b85f2429f90",
+         "humanReadablePath": "",
+         "title": "LinkedIn Profile",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "String",
+         "__autoSerializationID": "StringField"
+        },
+        "isRequired": true,
+        "isHidden": null
+       },
+       {
+        "field": {
+         "id": "f39f07ae-76df-4a88-b287-827ec6eb8ad4",
+         "path": "f39f07ae-76df-4a88-b287-827ec6eb8ad4",
+         "humanReadablePath": "",
+         "title": "Website",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "String",
+         "__autoSerializationID": "StringField"
+        },
+        "isRequired": false,
+        "isHidden": null
+       },
+       {
+        "field": {
+         "id": "49e38dc7-f69c-4c38-9ee3-8104914f726a",
+         "path": "49e38dc7-f69c-4c38-9ee3-8104914f726a",
+         "humanReadablePath": "",
+         "title": "Are you legally authorized to work in the United States?",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "Boolean",
+         "__autoSerializationID": "BooleanField"
+        },
+        "isRequired": true,
+        "isHidden": null
+       },
+       {
+        "field": {
+         "id": "a64d5057-a30a-4df5-a7ad-74d87037fe04",
+         "path": "a64d5057-a30a-4df5-a7ad-74d87037fe04",
+         "humanReadablePath": "",
+         "title": "Will you now, or in the future, require sponsorship for employment visa status?",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "Boolean",
+         "__autoSerializationID": "BooleanField"
+        },
+        "isRequired": true,
+        "isHidden": null
+       },
+       {
+        "field": {
+         "id": "642bc150-117f-4d66-bb81-0f3e213ffb89",
+         "path": "642bc150-117f-4d66-bb81-0f3e213ffb89",
+         "humanReadablePath": "",
+         "title": "How did you hear about this opportunity?",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "ValueSelect",
+         "selectableValues": [
+          {
+           "label": "Company website / careers page",
+           "value": "Company website / careers page"
+          },
+          {
+           "label": "LinkedIn",
+           "value": "LinkedIn"
+          },
+          {
+           "label": "Other job board (e.g. Glassdoor, RepVue, Built In)",
+           "value": "Other job board (e.g. Glassdoor, RepVue, Built In)"
+          },
+          {
+           "label": "Networking / referral",
+           "value": "Networking / referral"
+          },
+          {
+           "label": "Recruiter outreach",
+           "value": "Recruiter outreach"
+          },
+          {
+           "label": "Industry event or conference",
+           "value": "Industry event or conference"
+          },
+          {
+           "label": "Other",
+           "value": "Other"
+          }
+         ],
+         "__autoSerializationID": "ValueSelectField"
+        },
+        "isRequired": true,
+        "isHidden": null
+       },
+       {
+        "field": {
+         "id": "4650dcf0-ca7f-4b13-9ba2-37050351ca63",
+         "path": "de8897c8-b79a-4f3e-83a4-91f85a40959b",
+         "humanReadablePath": "",
+         "title": "Please describe your experience translating compliance framework requirements (such as FedRAMP, DoD IL4/IL5, or a comparable framework like PCI) into technical controls, including having participated in or been a stakeholder in an audit. ",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "LongText",
+         "__autoSerializationID": "LongTextField"
+        },
+        "isRequired": true,
+        "isHidden": null
+       }
+      ]
+     }
+    ]
+   },
+   "surveyForms": [
+    {
+     "id": "5118392e-004f-473c-90da-32a38a2e77f5"
+    }
+   ]
+  }
+ }
+}
