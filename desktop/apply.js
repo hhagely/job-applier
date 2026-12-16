@@ -38,6 +38,8 @@ const MAX_ANSWER_CHARS = 5000;
 // How long to wait for an apply page's form, and for a dropdown's options.
 const FORM_TIMEOUT_MS = 20000;
 const OPTION_TIMEOUT_MS = { combobox: 3000, location: 5000 };
+// How long a clicked yes/no button or radio option gets to show as selected.
+const CHOICE_TIMEOUT_MS = 1500;
 // React-built forms need a beat after a change before the next one lands.
 const SETTLE_MS = 150;
 // How often an open page is checked for the employer's confirmation.
@@ -339,6 +341,18 @@ async function pickOption(contents, input, step) {
 	return 'done';
 }
 
+// Click one of a question's options (a yes/no button, a radio label) and check
+// that it took.
+async function pickChoice(contents, input, step) {
+	const where = () => evalIn(contents, page.call(page.choice, step.field_id, step.value));
+	const target = await where();
+	if (!target) return 'missing';
+	if (target.chosen) return 'done';
+	await input.click(target);
+	const chosen = await waitFor(async () => (await where())?.chosen, CHOICE_TIMEOUT_MS);
+	return chosen ? 'done' : 'failed';
+}
+
 async function runStep(contents, input, step, jobId) {
 	switch (step.kind) {
 		case 'text': {
@@ -351,6 +365,8 @@ async function runStep(contents, input, step, jobId) {
 		case 'combobox':
 		case 'location':
 			return pickOption(contents, input, step);
+		case 'choice':
+			return pickChoice(contents, input, step);
 		default:
 			return 'failed';
 	}

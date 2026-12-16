@@ -7,7 +7,11 @@ types and select options:
 
 On the hosted apply page (job-boards.greenhouse.io) each input's element id is the
 API's field name (``first_name``, ``question_8851857006``), checked 2026-12-15, so
-the plan can name fields by id. The exceptions are the location search
+the plan can name fields by id. The plan opens the embed form, not the job page:
+a company with its own careers site (Stripe, SpaceX, about 1 board in 7 sampled
+2026-12-16) has the job page redirect there, where the form sits in an iframe
+the shell can't reach. The embed page is the same form app with the same ids and
+never redirects. The exceptions are the location search
 (``candidate-location``) and a country picker the API doesn't list (``country``).
 
 Voluntary self-identification (EEO / demographic) questions are never filled.
@@ -27,7 +31,7 @@ if TYPE_CHECKING:
     from job_applier.api.schemas import ApplicationInfo
 
 QUESTIONS_API = "https://boards-api.greenhouse.io/v1/boards/{slug}/jobs/{job_id}"
-APPLY_URL = "https://job-boards.greenhouse.io/{slug}/jobs/{job_id}"
+APPLY_URL = "https://job-boards.greenhouse.io/embed/job_app?for={slug}&token={job_id}"
 
 # Standard fields, by API field name -> ApplicationInfo attribute.
 _STANDARD = {
@@ -181,11 +185,7 @@ def _step_for(
             else None
         )
     if kind in _TEXT_TYPES:
-        value = (
-            answers.url_for(label, info)
-            or job_answers.get(answers.normalize(label))
-            or answers.custom_answer_for(label, info)
-        )
+        value = answers.text_answer_for(label, info, job_answers)
         if value is None and kind == "input_text":
             # A yes/no question asked as a one-line text box ("Do you have
             # permanent work authorization...?"). A textarea wants more than a word.
@@ -198,10 +198,7 @@ def _step_for(
         )
     if kind == "multi_value_single_select":
         options = [str(v.get("label") or "") for v in field.get("values") or []]
-        wanted = answers.yes_no_for(label, info)
-        if wanted is None:
-            wanted = answers.custom_answer_for(label, info)
-        option = answers.pick_option(options, wanted) if wanted is not None else None
+        option = answers.choice_for(label, options, info)
         if option:
             return FillStep(
                 field_id=name,

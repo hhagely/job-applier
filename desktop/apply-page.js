@@ -7,7 +7,12 @@
 // things and set plain text; the main process does every click, keystroke and
 // file attach as real input (DevTools protocol), because the dropdowns on these
 // forms (react-select) ignore scripted events: checked 2026-12-15 on Greenhouse,
-// where only a trusted click opens one.
+// where only a trusted click opens one. Ashby's yes/no buttons and radio options
+// are clicked the same way.
+//
+// A field is named by its element id. Ashby gives some controls no id (its
+// location search, yes/no buttons, radio options); those are found inside the
+// question's wrapper, which carries the id as `data-field-path`.
 
 /* eslint-disable no-undef -- these run in the page, not in Node */
 
@@ -39,7 +44,9 @@ function setText(id, value) {
 // center of its box, in viewport coordinates, after scrolling it into view.
 // Null when it isn't there.
 function centerOf(id) {
-	const el = document.getElementById(id);
+	const el =
+		document.getElementById(id) ||
+		document.querySelector(`[data-field-path="${CSS.escape(id)}"] [role="combobox"]`);
 	if (!el) return null;
 	// A react-select's own <input> can be a few pixels wide; its control is the
 	// box a person clicks.
@@ -61,7 +68,9 @@ function optionPoint(id, match) {
 			.replace(/[^a-z0-9]+/g, ' ')
 			.trim();
 	const want = match.map(norm).filter(Boolean);
-	const el = document.getElementById(id);
+	const el =
+		document.getElementById(id) ||
+		document.querySelector(`[data-field-path="${CSS.escape(id)}"] [role="combobox"]`);
 	if (!el) return null;
 	const listId = el.getAttribute('aria-controls');
 	const list = listId ? document.getElementById(listId) : null;
@@ -78,13 +87,41 @@ function optionPoint(id, match) {
 	return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
 }
 
+// One of a question's visible options, by its exact text (ignoring case and
+// punctuation): a yes/no button or a radio button's label, inside the question's
+// `data-field-path` wrapper. Returns { x, y, chosen } (its click point, scrolled
+// into view, and whether it's already selected), or null when it isn't there.
+function choice(id, value) {
+	const norm = (s) =>
+		String(s || '')
+			.toLowerCase()
+			.replace(/[^a-z0-9]+/g, ' ')
+			.trim();
+	const box = document.querySelector(`[data-field-path="${CSS.escape(id)}"]`);
+	if (!box) return null;
+	const want = norm(value);
+	const hit = [...box.querySelectorAll('button, label, [role="radio"]')].find(
+		// The question's own title is a <label for=id>, never an option.
+		(o) => o.htmlFor !== id && norm(o.textContent) === want
+	);
+	if (!hit) return null;
+	hit.scrollIntoView({ block: 'center', behavior: 'instant' });
+	const r = hit.getBoundingClientRect();
+	if (!r.width || !r.height) return null;
+	const chosen =
+		hit.getAttribute('aria-pressed') === 'true' ||
+		hit.getAttribute('aria-checked') === 'true' ||
+		Boolean(hit.control && hit.control.checked);
+	return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), chosen };
+}
+
 // Whether the page now shows the employer's confirmation: a /confirmation route,
-// or the thank-you text Greenhouse shows in place of the form.
+// or the thank-you text Greenhouse and Ashby show in place of the form.
 function looksSubmitted() {
 	const text = (document.body && document.body.innerText) || '';
 	return (
 		/\/confirmation(\b|$|[?#/])/.test(location.pathname) ||
-		/thank you for applying|application (has been|was) (submitted|received)|we('ve| have) received your application/i.test(
+		/thank you for applying|application (has been |was )?(successfully )?(submitted|received)|we('ve| have) received your application/i.test(
 			text
 		)
 	);
@@ -96,4 +133,4 @@ function call(fn, ...args) {
 	return `(${fn.toString()})(...${JSON.stringify(args)})`;
 }
 
-module.exports = { setText, centerOf, optionPoint, looksSubmitted, call };
+module.exports = { setText, centerOf, optionPoint, choice, looksSubmitted, call };
