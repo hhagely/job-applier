@@ -19,12 +19,12 @@ the TODO is replaced. The newest version goes first.
 
 ## v0.11.0
 
-- TODO: replace with the user-facing notes for this release.
+### New
+- **Fill N applications** now fills Ashby applications too: your details, location, resume and cover letter, plus yes/no and multiple-choice questions you've saved an answer for.
+- Written questions on Ashby applications show up for drafting and **Insert into form**, as they do for Greenhouse.
 
-<!-- Merged since the last release (raw material, not the notes):
-  - Ashby autofill: retryable errors, odd response shapes, relabeled first-name field
-  - Fill Ashby applications, and Greenhouse jobs on company careers sites
--->
+### Fixed
+- Greenhouse jobs at companies with their own careers site (Stripe, SpaceX, Pinterest and others) now fill in, instead of saying the page couldn't be filled.
 
 ## v0.10.0
 
