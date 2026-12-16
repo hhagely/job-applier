@@ -17,6 +17,15 @@ titles hidden in a comment as raw material. `make release-tag` refuses to tag un
 the TODO is replaced. The newest version goes first.
 -->
 
+## v0.11.0
+
+### New
+- **Fill N applications** now fills Ashby applications too: your details, location, resume and cover letter, plus yes/no and multiple-choice questions you've saved an answer for.
+- Written questions on Ashby applications show up for drafting and **Insert into form**, as they do for Greenhouse.
+
+### Fixed
+- Greenhouse jobs at companies with their own careers site (Stripe, SpaceX, Pinterest and others) now fill in, instead of saying the page couldn't be filled.
+
 ## v0.10.0
 
 ### New
