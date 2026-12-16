@@ -134,7 +134,15 @@ def build_steps(
         if step is not None:
             steps.append(step)
         elif label:
-            written = kind in {"String", "LongText"} and not answers.is_link_question(label)
+            # A standard detail left blank (no preferred name, no phone saved)
+            # is listed for the person, but it isn't a question to write an
+            # answer to.
+            written = (
+                kind in {"String", "LongText"}
+                and path not in {_NAME, _EMAIL}
+                and _name_part(label, info) is None
+                and not answers.is_link_question(label)
+            )
             needs_you.append(
                 NeedsYou(
                     label=label,
@@ -202,10 +210,7 @@ def _choice_step(
             for v in field.get("selectableValues") or []
             if isinstance(v, dict)
         ]
-    wanted: bool | str | None = answers.yes_no_for(label, info)
-    if wanted is None:
-        wanted = answers.custom_answer_for(label, info)
-    option = answers.pick_option(options, wanted) if wanted is not None else None
+    option = answers.choice_for(label, options, info)
     if not option:
         return None
     return FillStep(field_id=path, label=label, kind="choice", value=option, match=[option])
@@ -225,11 +230,7 @@ def _text_value(
     name = _name_part(label, info)
     if name is not None:
         return name or None
-    return (
-        answers.url_for(label, info)
-        or job_answers.get(answers.normalize(label))
-        or answers.custom_answer_for(label, info)
-    )
+    return answers.text_answer_for(label, info, job_answers)
 
 
 def _full_name(info: ApplicationInfo) -> Optional[str]:

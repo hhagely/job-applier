@@ -152,6 +152,26 @@ def test_relabeled_name_field_takes_the_first_name():
     assert [s.value for s in steps] == ["Ada", "Lovelace", "Ada"]
 
 
+def test_blank_standard_details_are_not_written_questions():
+    # Nothing saved for these, so each is left for the person, but none is a
+    # question to draft an answer to.
+    _, needs = _build(
+        _entry("_systemfield_name", "String", "Legal Name", required=True),
+        _entry("p", "String", "Preferred Name"),
+        _entry("l", "String", "Legal Last Name"),
+        _entry("t", "String", "Phone number"),
+        _entry("w", "LongText", "Why us?"),
+        info=ApplicationInfo(),
+    )
+    assert [(n.label, n.field_id) for n in needs] == [
+        ("Legal Name", None),
+        ("Preferred Name", None),
+        ("Legal Last Name", None),
+        ("Phone number", None),
+        ("Why us?", "w"),
+    ]
+
+
 def test_eeo_fields_in_the_form_are_never_filled():
     steps, needs = _build(
         _entry(
@@ -216,6 +236,16 @@ def test_a_closed_posting_is_unavailable():
 def test_an_unexpected_response_is_a_transient_error(body):
     with pytest.raises(httpx.HTTPError):
         ashby.fetch_questions(SOURCE_ID, client=_client(body=body))
+
+
+def test_an_html_error_page_is_a_transient_error():
+    client = httpx.Client(
+        transport=httpx.MockTransport(
+            lambda _req: httpx.Response(200, text="<html>Down for maintenance</html>")
+        )
+    )
+    with pytest.raises(httpx.DecodingError):
+        ashby.fetch_questions(SOURCE_ID, client=client)
 
 
 def test_a_server_error_is_a_transient_error():
