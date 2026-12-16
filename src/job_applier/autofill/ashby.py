@@ -93,17 +93,29 @@ def fetch_questions(source_id: str, *, client: Optional[httpx.Client] = None) ->
             client.close()
     if not isinstance(data, dict) or not isinstance(data.get("data"), dict):
         raise httpx.DecodingError("Ashby returned something other than a job")
+    # A failure on Ashby's side (a rate limit, an internal error) can come back
+    # as a 200 with `errors` and a null posting: worth a retry, not "closed".
+    if data.get("errors"):
+        raise httpx.DecodingError("Ashby returned an error")
     posting = data["data"].get("jobPosting")
     if posting is None:  # what Ashby answers for a closed or unknown posting
         raise FormUnavailable("This posting is no longer open on Ashby.")
-    form = posting.get("applicationForm") or {}
+    if not isinstance(posting, dict):
+        raise httpx.DecodingError("Ashby returned something other than a job")
+    form = posting.get("applicationForm")
     fields = [
         entry
-        for section in form.get("sections") or []
-        for entry in section.get("fieldEntries") or []
-        if isinstance(entry, dict) and isinstance(entry.get("field"), dict)
+        for section in _dicts(form.get("sections") if isinstance(form, dict) else None)
+        for entry in _dicts(section.get("fieldEntries"))
+        if isinstance(entry.get("field"), dict)
     ]
     return {"fields": fields, "has_survey": bool(posting.get("surveyForms"))}
+
+
+def _dicts(value: object) -> list[dict]:
+    """The dict items of a list from the response; nothing for anything else,
+    so a change in Ashby's shape drops a question rather than crashing."""
+    return [v for v in value if isinstance(v, dict)] if isinstance(value, list) else []
 
 
 def build_steps(
@@ -221,8 +233,10 @@ def _text_value(
 ) -> Optional[str]:
     if path == _NAME:
         # Usually "Legal Name", but an employer can relabel it "Legal First
-        # Name" and ask for the last name separately.
-        return _name_part(label, info) or _full_name(info)
+        # Name" and ask for the last name separately. A relabeled field whose
+        # part isn't saved stays empty rather than taking the full name.
+        part = _name_part(label, info)
+        return _full_name(info) if part is None else (part or None)
     if path == _EMAIL or kind == "Email":
         return info.email
     if kind == "Phone":
