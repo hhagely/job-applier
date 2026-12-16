@@ -126,3 +126,24 @@ def pick_option(options: list[str], wanted: bool | str) -> Optional[str]:
         return None
     target = normalize(wanted)
     return next((opt for opt in options if normalize(opt) == target), None)
+
+
+def text_answer_for(
+    label: str, info: ApplicationInfo, job_answers: dict[str, str]
+) -> Optional[str]:
+    """What to type into a question's text box, in order: a saved link it asks
+    for, the answer saved for this job (``job_answers``, keyed by ``normalize``),
+    then the person's saved answer to the same wording. Shared by every ATS so
+    they all answer a question the same way."""
+    return url_for(label, info) or job_answers.get(normalize(label)) or custom_answer_for(label, info)
+
+
+def choice_for(label: str, options: list[str], info: ApplicationInfo) -> Optional[str]:
+    """Which of a pick-one question's ``options`` to choose: the saved yes/no
+    answer when it's a sponsorship or work-authorization question, else the
+    person's saved answer to the same wording, and only when an option clearly
+    says it. None leaves the question to the person."""
+    wanted: bool | str | None = yes_no_for(label, info)
+    if wanted is None:
+        wanted = custom_answer_for(label, info)
+    return pick_option(options, wanted) if wanted is not None else None

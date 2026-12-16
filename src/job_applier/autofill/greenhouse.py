@@ -185,11 +185,7 @@ def _step_for(
             else None
         )
     if kind in _TEXT_TYPES:
-        value = (
-            answers.url_for(label, info)
-            or job_answers.get(answers.normalize(label))
-            or answers.custom_answer_for(label, info)
-        )
+        value = answers.text_answer_for(label, info, job_answers)
         if value is None and kind == "input_text":
             # A yes/no question asked as a one-line text box ("Do you have
             # permanent work authorization...?"). A textarea wants more than a word.
@@ -202,10 +198,7 @@ def _step_for(
         )
     if kind == "multi_value_single_select":
         options = [str(v.get("label") or "") for v in field.get("values") or []]
-        wanted = answers.yes_no_for(label, info)
-        if wanted is None:
-            wanted = answers.custom_answer_for(label, info)
-        option = answers.pick_option(options, wanted) if wanted is not None else None
+        option = answers.choice_for(label, options, info)
         if option:
             return FillStep(
                 field_id=name,
