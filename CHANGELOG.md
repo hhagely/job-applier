@@ -17,6 +17,15 @@ titles hidden in a comment as raw material. `make release-tag` refuses to tag un
 the TODO is replaced. The newest version goes first.
 -->
 
+## v0.11.0
+
+- TODO: replace with the user-facing notes for this release.
+
+<!-- Merged since the last release (raw material, not the notes):
+  - Ashby autofill: retryable errors, odd response shapes, relabeled first-name field
+  - Fill Ashby applications, and Greenhouse jobs on company careers sites
+-->
+
 ## v0.10.0
 
 ### New
