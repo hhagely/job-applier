@@ -285,11 +285,14 @@ def _client(status: int = 200, body: object = FIXTURE) -> httpx.Client:
     return httpx.Client(transport=httpx.MockTransport(handler))
 
 
-def test_plan_for_a_greenhouse_job_uses_the_hosted_apply_page():
+def test_plan_for_a_greenhouse_job_uses_the_embed_form():
+    # The embed form, not the job page: a company with its own careers site has
+    # the job page redirect there, with the form in an iframe the shell can't fill.
     plan = autofill.build_fill_plan(_job(), INFO, profile_id=1, client=_client())
     assert plan.supported
     assert (
-        plan.apply_url == "https://job-boards.greenhouse.io/solutions/jobs/4733461006"
+        plan.apply_url
+        == "https://job-boards.greenhouse.io/embed/job_app?for=solutions&token=4733461006"
     )
     assert plan.has_draft is False  # no PDFs on disk for job 7
 
