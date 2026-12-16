@@ -152,6 +152,17 @@ def test_relabeled_name_field_takes_the_first_name():
     assert [s.value for s in steps] == ["Ada", "Lovelace", "Ada"]
 
 
+def test_relabeled_name_field_without_a_first_name_stays_empty():
+    # Only the last name saved: it must not land in the "Legal First Name" box.
+    steps, needs = _build(
+        _entry("_systemfield_name", "String", "Legal First Name", required=True),
+        _entry("a1", "String", "Legal Last Name"),
+        info=ApplicationInfo(last_name="Lovelace"),
+    )
+    assert [(s.field_id, s.value) for s in steps] == [("a1", "Lovelace")]
+    assert [n.label for n in needs] == ["Legal First Name"]
+
+
 def test_blank_standard_details_are_not_written_questions():
     # Nothing saved for these, so each is left for the person, but none is a
     # question to draft an answer to.
@@ -232,10 +243,40 @@ def test_a_closed_posting_is_unavailable():
         ashby.fetch_questions(SOURCE_ID, client=_client(body={"data": {"jobPosting": None}}))
 
 
-@pytest.mark.parametrize("body", [{"errors": [{"message": "boom"}]}, ["not", "a", "dict"]])
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"errors": [{"message": "boom"}]},
+        ["not", "a", "dict"],
+        # An error on Ashby's side with a null posting is not a closed posting.
+        {"data": {"jobPosting": None}, "errors": [{"message": "rate limited"}]},
+        {"data": {"jobPosting": ["not", "a", "posting"]}},
+    ],
+)
 def test_an_unexpected_response_is_a_transient_error(body):
     with pytest.raises(httpx.HTTPError):
         ashby.fetch_questions(SOURCE_ID, client=_client(body=body))
+
+
+def test_an_odd_form_shape_drops_questions_instead_of_crashing():
+    body = {
+        "data": {
+            "jobPosting": {
+                "applicationForm": {
+                    "sections": [
+                        None,
+                        {"fieldEntries": "nope"},
+                        {"fieldEntries": [7, {"field": "x"}, _entry("_systemfield_email", "Email", "Email")]},
+                    ]
+                },
+                "surveyForms": [],
+            }
+        }
+    }
+    payload = ashby.fetch_questions(SOURCE_ID, client=_client(body=body))
+    assert [e["field"]["path"] for e in payload["fields"]] == ["_systemfield_email"]
+    body["data"]["jobPosting"]["applicationForm"] = ["not", "a", "form"]
+    assert ashby.fetch_questions(SOURCE_ID, client=_client(body=body))["fields"] == []
 
 
 def test_an_html_error_page_is_a_transient_error():
